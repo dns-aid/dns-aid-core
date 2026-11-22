@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   URL); `discover()`, `discover_at_fqdn()` and `verify()` take `nameservers=`; the MCP
   tools take `resolver=`, limited to plain IPs on port 53. New public module
   `dns_aid.core.resolver`. HTTP fetches still use the system resolver.
+- **`InvocationSignal.resolved_endpoint` and the `dns_aid.agent.resolved_endpoint`
+  span attribute** report the MCP path `AgentClient.invoke()` resolved at
+  invoke time (from `/.well-known/agent.json` or the `/mcp` convention guess)
+  when it differs from the discovered endpoint, which `agent_endpoint` and
+  `dns_aid.agent.endpoint` keep carrying. HTTPS and A2A never set it. The field
+  is `None` and the attribute is left off when the endpoint was called as-is;
+  the HTTP push payload only includes it when set. `user:pass@` userinfo is
+  stripped as for `dns_aid.agent.endpoint`; query strings are not (#293).
+
 ### Changed
 
 - **The SDK's MCP client now runs on mcp 2.x, and the `mcp` ceiling is raised
