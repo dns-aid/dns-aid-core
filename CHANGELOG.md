@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (CVE-2026-119194..119197). It is pulled transitively via `google-auth` ->
   `pyasn1-modules`.
 
+### Fixed
+
+- **`dns-aid verify` accepts a ServiceMode TargetName of `.`** (RFC 9460
+  §2.5.2: the owner name). `_check_svcb_record` stripped the dot, reported
+  the record as invalid with an empty target, and the DANE, endpoint and TLS
+  checks were skipped. The owner is the name the answer was found at, so
+  behind a CNAME it is the canonical name. An AliasMode `0 .` (§2.5.1: no
+  service) stays invalid.
+
 ## [0.28.1] - 2026-08-09
 
 ### Changed
