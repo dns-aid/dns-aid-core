@@ -36,6 +36,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A ServiceMode TargetName of `.` now resolves to the owner name** (RFC 9460
+  §2.5.2). Discovery stripped the dot, left an empty `target_host`, and the
+  record failed validation and was dropped without a warning. The owner is the
+  name the record was found at: after a CNAME it is the CNAME target, after an
+  AliasMode hop the alias target. An AliasMode record with target `.` (service
+  unavailable, §2.5.1) is still not an agent.
+- **`sync_index` derives an entry's protocol the way discovery does**: the
+  `bap` token, then each `alpn` id, first one that is a modeled protocol. A
+  marker token such as `bap=webmcp` produced `site:webmcp`, which discovery
+  cannot parse, so the agent vanished from index-based discovery.
+
 - **`dns-aid index sync` no longer writes `protocol=unknown` on real DNS
   backends.** The sync read each agent's protocol from
   `record["data"]["params"]`, which only `MockBackend` supplies; Route 53,
