@@ -376,7 +376,14 @@ def publish(
 
 
 def _parse_resolver_option(values: list[str] | None) -> list[str] | None:
-    """Validate ``--resolver`` values; exit 64 (EX_USAGE) on bad input."""
+    """Validate ``--resolver`` values; exit 64 (EX_USAGE) on bad input.
+
+    Validation goes through ``dns_aid.core.resolver.parse_nameservers`` rather
+    than ``utils/validation.py``: that module validates names, domains and
+    endpoints, while a resolver value is an IP, IP#port or DoH URL that only
+    the resolver parser knows how to build. The CLI user is the operator, so
+    ``https://`` DoH URLs are accepted here (the MCP layer rejects them).
+    """
     if not values:
         return None
     from dns_aid.core.resolver import parse_nameservers

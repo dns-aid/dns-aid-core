@@ -30,6 +30,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.28.1] - 2026-08-09
 
+### Added
+
+- **`--resolver` / `nameservers=` to choose the recursive resolver for `discover` and
+  `verify`.** Lookups used `/etc/resolv.conf`, so the reported AD bit was whatever the
+  host's resolver said. `dns-aid discover` and `dns-aid verify` take `--resolver`
+  (alias `--nameserver`, repeatable: IP, `IP#port`, `[v6]:port` or an `https://` DoH
+  URL); `discover()`, `discover_at_fqdn()` and `verify()` take `nameservers=`; the MCP
+  tools take `resolver=`, limited to plain IPs on port 53. New public module
+  `dns_aid.core.resolver`. HTTP fetches still use the system resolver.
+
 ### Changed
 
 - **The MCP server now runs on both mcp 1.x and 2.x.** `mcp` 2.0.0 removed

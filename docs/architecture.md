@@ -213,6 +213,27 @@ Consumers MUST try the flat form first. Older publishers using the
 legacy `-01` form `_{name}._{protocol}._agents.{domain}` are
 resolvable when consumers set `DNS_AID_LEGACY_01_FALLBACK=1`.
 
+### Resolver Selection
+
+Every DNS lookup in discovery and verification (SVCB, TXT, DNSSEC and DANE checks,
+index and catalog pointer lookups) builds its resolver through
+`core/resolver.py:make_resolver()`. With no override that is a stock
+`dns.asyncresolver.Resolver()` reading `/etc/resolv.conf`, so the AD bit that DNS-AID
+reports is the system resolver's. `discover()`, `discover_at_fqdn()` and `verify()` accept
+`nameservers=`, and the CLI `--resolver` option feeds the same parameter. The
+`@scoped_nameservers` decorator wraps these entry points in `use_nameservers()`, which sets
+a `ContextVar`. Because the value lives in a context variable it follows the tasks the call
+gathers and does not leak between concurrent calls. With an override set, the resolver is
+built with `configure=False`, so `/etc/resolv.conf` is not read.
+
+Accepted nameservers are an IP address, an IP with a port, or an `https://` DoH URL. The
+CLI validates `--resolver` with `parse_nameservers` and exits 64 on bad input. The MCP
+tools (`resolver=`) are stricter because the caller is less trusted than the operator: only
+plain IP addresses on port 53, since a DoH URL would let a tool caller make the server issue
+HTTPS requests to an arbitrary URL and a custom port would let it probe other services.
+HTTP fetches (capability documents, agent cards, JWKS) are not affected and still resolve
+through the system resolver.
+
 ### HTTP Index Discovery
 
 ```
