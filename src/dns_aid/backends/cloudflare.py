@@ -653,7 +653,7 @@ class CloudflareBackend(DNSBackend):
         def _owned(record: dict[str, Any]) -> bool:
             return txt_rr_is_replaced(txt_strings(str(record.get("content") or "")), values)
 
-        existing_id = await self._get_record_id(zone_id, fqdn, "TXT", match=_owned)
+        replaced_ids = await self._get_record_ids(zone_id, fqdn, "TXT", match=_owned)
 
         # Each value must be its own RFC 1035 <character-string>. Cloudflare's
         # "content" field is DNS presentation format, so we wrap each value in
@@ -673,7 +673,7 @@ class CloudflareBackend(DNSBackend):
             "ttl": ttl,
         }
 
-        return await self._write_record(zone_id, fqdn, "TXT", request_data, existing_id)
+        return await self._replace_records(zone_id, fqdn, "TXT", request_data, replaced_ids)
 
     # publish_agent() is inherited from DNSBackend. Because
     # supports_private_svcb_keys is True, the base class writes DNS-AID's

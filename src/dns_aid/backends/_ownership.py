@@ -69,6 +69,10 @@ def txt_rr_is_replaced(existing_strings: Sequence[str], new_values: Iterable[str
     ``dnsaid_key65400=``), or a key that the current write itself sets
     (which covers the ``agents=`` index TXT and other single-purpose
     owners). Everything else, such as ``"txtvers=1" "proto=a2a"``, is kept.
+
+    The match is on the key alone, so a foreign TXT RR whose first
+    character-string happens to use one of these keys (for example another
+    publisher's ``version=...``) is treated as DNS-AID's and replaced.
     """
     if not existing_strings:
         return False

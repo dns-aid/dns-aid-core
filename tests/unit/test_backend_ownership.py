@@ -3,7 +3,8 @@
 
 """Backends replace only the SVCB / TXT RRs they own at a shared owner.
 
-Issue #246 (SVCB siblings) and the lab finding F3 (foreign TXT).
+Issue #246 (SVCB siblings), and the TXT case: a common-params fallback TXT
+(``"txtvers=1" "proto=a2a" ...``) at the agent owner must survive a publish.
 
 draft-02 §3.1.1 keeps one SVCB record per agent protocol at the flat owner,
 and other DNS-based discovery publishers may write SVCB records at the same
@@ -523,7 +524,7 @@ class TestMockSvcbSiblings:
 
 
 # ---------------------------------------------------------------------------
-# TXT: replace only DNS-AID's own TXT RRs (findings F3, issue #247 context)
+# TXT: replace only DNS-AID's own TXT RRs, keep a foreign fallback TXT
 # ---------------------------------------------------------------------------
 
 DNSAID_TXT = ["capabilities=chat", "version=1.0.0"]
@@ -662,6 +663,24 @@ class TestCloudflareTxtOwnership:
             )
         client.put.assert_not_called()
         client.post.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_every_stale_dnsaid_txt_is_replaced(self):
+        backend = CloudflareBackend(api_token="t", zone_id="Z1")
+        client = TestCloudflareSvcbSiblings()._client(
+            [
+                {"id": "ours-1", "content": '"capabilities=old" "version=1.0.0"'},
+                {"id": "common", "content": COMMON_TXT},
+                {"id": "ours-2", "content": '"version=0.9.0"'},
+            ]
+        )
+        with patch.object(backend, "_get_client", return_value=client):
+            await backend.create_txt_record(
+                zone="example.com", name="agent", values=["capabilities=new", "version=1.0.0"]
+            )
+        assert client.put.call_args.args[0].endswith("/dns_records/ours-1")
+        deleted = [c.args[0] for c in client.delete.call_args_list]
+        assert deleted == ["/zones/Z1/dns_records/ours-2"]
 
 
 class TestMockTxtOwnership:
