@@ -195,6 +195,14 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
         pins = _cap_pins(ordered, answers)
         for rdata in ordered:
             target = str(rdata.target).rstrip(".")
+            if not target and rdata.priority > 0:
+                # RFC 9460 §2.5.2: in ServiceMode a TargetName of "." means
+                # the record's owner name. That is the name the answer was
+                # found at: the queried name, or the canonical name when a
+                # CNAME was followed. In AliasMode (§2.5.1) "." means "no
+                # service", so that case keeps the empty target and stays
+                # invalid.
+                target = answers.canonical_name.to_text().rstrip(".")
 
             # Extract port from params
             port = 443
