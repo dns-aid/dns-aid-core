@@ -630,6 +630,20 @@ async def discover(
     return result
 
 
+def _rrset_owner(answers: object, queried: str) -> str:
+    """Owner name of the RRset in ``answers``, without the trailing dot.
+
+    RFC 9460 §2.5.2: a ServiceMode TargetName of "." means the owner of the
+    record, which after a CNAME is the CNAME's target, not the queried name.
+    dnspython reports it as ``Answer.canonical_name``; anything else (no
+    answer object, tests passing plain lists) falls back to ``queried``.
+    """
+    canonical = getattr(answers, "canonical_name", None)
+    if canonical is None:
+        return queried.rstrip(".")
+    return str(canonical).rstrip(".") or queried.rstrip(".")
+
+
 async def _query_single_agent(
     domain: str,
     name: str,
@@ -700,15 +714,20 @@ async def _query_single_agent(
                 return None
 
         for rdata in answers:
-            # Owner of the ServiceMode record we end up parsing: the queried
-            # name, or the alias target when AliasMode is followed below.
-            service_owner = fqdn
+            # Owner of the ServiceMode record we end up parsing: the name the
+            # RRset was found at (the CNAME target if the query followed one),
+            # or the alias target's owner when AliasMode is followed below.
+            service_owner = _rrset_owner(answers, fqdn)
             # AliasMode (priority 0): follow alias to canonical name
             # Per RFC 9460 and IETF draft Section 4.4.2, AliasMode maps a
             # friendly name to a canonical SVCB owner name.
             if rdata.priority == 0:
                 alias_target = str(rdata.target).rstrip(".")
-                if alias_target and alias_target != ".":
+                if not alias_target:
+                    # RFC 9460 §2.5.1: AliasMode with TargetName "." means
+                    # the service is not available. Not an agent.
+                    return None
+                if alias_target != ".":
                     logger.debug(
                         "Following SVCB AliasMode",
                         fqdn=fqdn,
@@ -720,7 +739,7 @@ async def _query_single_agent(
                         for alias_rdata in answers:
                             if alias_rdata.priority > 0:
                                 rdata = alias_rdata
-                                service_owner = alias_target
+                                service_owner = _rrset_owner(answers, alias_target)
                                 break
                         else:
                             return None  # No ServiceMode record found
