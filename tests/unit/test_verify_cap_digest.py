@@ -288,6 +288,27 @@ class TestVerify:
         )
         assert result.record_exists and result.cap_sha256_status == "absent"
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "well_known",
+        [
+            "agent-card.json",
+            # draft-mk-dnsop-svcb-well-known-01 §2.1 length-prefixed list, as discovery reads it
+            "\\000\\015agent-card.json",
+            "\\000\\015agent-card.json\\000\\011api-catalog",
+        ],
+    )
+    async def test_well_known_decoded_like_discovery(self, well_known):
+        url = "https://transport.example.com/.well-known/agent-card.json"
+        fetch = AsyncMock(side_effect=lambda u, **_: BODY if u == url else None)
+        result = await _run_verify(
+            [f'1 transport.example.com. alpn="a2a" key65401="{DIGEST}" key65409="{well_known}"'],
+            BODY,
+            fetch=fetch,
+        )
+        assert result.cap_sha256_status == "match"
+        assert fetch.await_args.args[0] == url
+
 
 WELL_KNOWN = "https://transport.example.com/.well-known/agent-card.json"
 

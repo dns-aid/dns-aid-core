@@ -237,7 +237,7 @@ def _cap_pins(rdatas: list, answers) -> list[dict]:
     ``answers`` is the dnspython Answer the rdatas came from: its
     ``canonical_name`` is the owner that a TargetName of ``.`` stands for.
     """
-    from dns_aid.core.discoverer import _parse_svcb_custom_params
+    from dns_aid.core.discoverer import _parse_svcb_custom_params, _well_known_from_rdata
 
     pins = []
     for rdata in rdatas:
@@ -259,7 +259,10 @@ def _cap_pins(rdatas: list, answers) -> list[dict]:
                 "target": target,
                 "cap": params.get("cap"),
                 "cap_sha256": params.get("cap-sha256"),
-                "well_known": params.get("well-known"),
+                # Decoded from the raw SvcParam the way discovery does it
+                # (plain string or a wk-01 length-prefixed list), so both
+                # pick the same descriptor URL.
+                "well_known": _well_known_from_rdata(rdata, target, params.get("well-known")),
             }
         )
     return pins
