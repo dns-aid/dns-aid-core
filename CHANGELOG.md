@@ -43,9 +43,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Added a `pyasn1>=0.6.5` floor to the `cloud-dns` extra**
   (CVE-2026-119194..119197). It is pulled transitively via `google-auth` ->
   `pyasn1-modules`.
+- **`safe_fetch_bytes()` checks every redirect hop against the SSRF policy.** Only
+  the first URL was vetted, so a public descriptor host could redirect the fetch to
+  a private, loopback or metadata address, or to plain `http`. Each hop now goes
+  through `validate_fetch_url_async()` and a refused hop raises `UnsafeURLError`.
+  This covers discovery's `fetch_cap_document()` as well as `dns-aid verify`: the
+  descriptor counts as not fetched, so the record is kept with
+  `cap_sha256_verified=False`. A hop's address is vetted but not pinned, so DNS
+  rebinding on a redirect hop is not covered.
 
 ### Fixed
 
+- **`dns-aid verify` now checks `cap-sha256` against the descriptor actually
+  served.** It scored a record 100/100 without fetching the descriptor, so a
+  record that discovery refuses (draft-02 §6.1) still verified as Excellent.
+  `VerifyResult` gains `cap_sha256_status` (`match`, `mismatch`, `unverified`,
+  `absent`) and `cap_sha256_note`, also returned by the MCP `verify_agent_dns`
+  tool and printed by the CLI. A mismatch withholds the 20 SVCB points and rates
+  the record "Poor"; `unverified` and `absent` do not change the score. The
+  descriptor URL follows discovery's precedence and well-known decoding, uses the
+  owner name for a ServiceMode TargetName of `.`, and the digest is compared
+  exactly, so a padded or whitespace-trailing value is a mismatch in both.
+  New helpers in `dns_aid.core.cap_fetcher`: `cap_digest()`, `descriptor_url()`
+  and `check_cap_digest()`. `verify` also reports the lowest-SvcPriority record
+  instead of the first in the answer, so the reported target and port can change
+  for names with several SVCB records.
 - **A ServiceMode TargetName of `.` now resolves to the owner name** (RFC 9460
   §2.5.2). Discovery stripped the dot, left an empty `target_host`, and the
   record failed validation and was dropped without a warning. The owner is the

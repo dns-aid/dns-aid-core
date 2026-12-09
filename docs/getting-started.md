@@ -825,6 +825,21 @@ dig test-agent.$DNS_AID_TEST_ZONE SVCB +short
 dig test-agent.$DNS_AID_TEST_ZONE TXT +short
 ```
 
+If the name has several SVCB records, `verify` reports the one with the lowest
+SvcPriority. If a record publishes `cap-sha256` (`--cap-sha256` on publish), `verify`
+fetches the descriptor and prints `cap-sha256 matches served descriptor` with the result.
+A mismatch means discovery will refuse the record, so the record rates "Poor". The digest
+covers the exact bytes served, so recompute it whenever the descriptor changes:
+
+```python
+from pathlib import Path
+from dns_aid.core.cap_fetcher import cap_digest
+
+print(cap_digest(Path("agent-card.json").read_bytes()))
+```
+
+The value must match exactly: unpadded base64url, with no surrounding whitespace.
+
 ### Step 3: Discover Agents
 
 ```bash
