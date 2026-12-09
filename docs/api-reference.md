@@ -15,6 +15,7 @@ The DNS-AID specification is defined in the IETF draft: https://datatracker.ietf
   - [publish()](#publish)
   - [discover()](#discover)
   - [verify()](#verify)
+  - [Resolver selection](#resolver-selection)
 - [Domain Control Validation (DCV)](#domain-control-validation-dcv)
   - [dcv.issue()](#dcvissue)
   - [dcv.place()](#dcvplace)
@@ -201,6 +202,7 @@ async def discover(
     text_match: str | None = None,
     require_signed: bool = False,
     require_signature_algorithm: list[str] | None = None,
+    nameservers: str | Sequence[str] | None = None,
 ) -> DiscoveryResult
 ```
 
@@ -218,6 +220,7 @@ async def discover(
 | `enrich_endpoints` | `bool` | No | `True` | Fetch cap docs / agent cards to enrich AgentRecords |
 | `verify_signatures` | `bool` | No | `False` | Fetch JWKS and verify per-agent JWS signatures |
 | `trust_dnssec_pointers` | `bool` | No | `False` | Opt-in. Also follow an off-domain ARD catalog pointer when its pointer record is DNSSEC-validated (AD flag). Off by default — the AD flag is only trustworthy with a validating resolver over a secure path. Exposed on SDK, CLI (`--trust-dnssec-pointers`), and MCP. |
+| `nameservers` | `str \| Sequence[str]` | No | `None` | Recursive resolver(s) for every DNS lookup this call makes, instead of the system resolver (`/etc/resolv.conf`, which is then not read). Accepts an IP address, `IP#port`, `IP:port`, `[v6]:port`, an `https://` DoH URL, a comma-separated string, or a list of these. The AD-flag results (`require_dnssec`, `min_dnssec`, `dnssec_validated`) are this resolver's verdict, so use a validating resolver you trust. Keyword-only. CLI: `--resolver`. See [Resolver selection](#resolver-selection). |
 | `verify_dane` | `bool` | No | `False` | Opt-in. Check each resolved agent endpoint's TLS certificate against its DANE/TLSA record — defense-in-depth on the endpoint that does **not** change the catalog/pointer trust decision. Demoted to `None` unless the agent's DNS response is DNSSEC-validated (DANE without DNSSEC carries no integrity guarantee, RFC 6698 §10.1). Surfaced on `AgentRecord.dane_verified`. SDK / CLI (`--verify-dane`) / MCP. |
 
 **Filter kwargs (v0.19.0+, all keyword-only, all default no-op):**
@@ -262,7 +265,7 @@ not verify signatures, attestation digests, or identity↔publisher alignment).
 #### Raises
 
 - `ValueError` — `text_match` is an empty string, or `require_signature_algorithm`
-  is set without `require_signed=True`.
+  is set without `require_signed=True`, or `nameservers` cannot be parsed.
 - `DNSSECError` — `require_dnssec=True` but a **DNS-plane** agent's response is not
   authenticated (AD flag unset). ARD / HTTP-catalog agents are exempt.
 
@@ -312,7 +315,12 @@ for agent in result.agents:
 Verify DNS-AID records as interpreted by this implementation, with security validation.
 
 ```python
-async def verify(fqdn: str) -> VerifyResult
+async def verify(
+    fqdn: str,
+    *,
+    verify_dane_cert: bool = False,
+    nameservers: str | Sequence[str] | None = None,
+) -> VerifyResult
 ```
 
 #### Parameters
@@ -320,6 +328,8 @@ async def verify(fqdn: str) -> VerifyResult
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `fqdn` | `str` | Yes | Fully qualified domain name (e.g., "chat.example.com") |
+| `verify_dane_cert` | `bool` | No | Connect to the endpoint and match its TLS certificate against the TLSA record. Default `False` (existence check only). |
+| `nameservers` | `str \| Sequence[str]` | No | Resolver override, same forms as `discover()`. `dnssec_valid` is that resolver's AD bit, and `dnssec_note` names the resolver used. |
 
 #### Returns
 
@@ -337,6 +347,40 @@ print(f"DNSSEC valid: {result.dnssec_valid}")
 print(f"Security Score: {result.security_score}/100")
 print(f"Rating: {result.security_rating}")
 ```
+
+---
+
+### Resolver selection
+
+`dns_aid.core.resolver` controls which recursive resolver DNS-AID lookups use.
+By default every lookup goes to the system resolver, so the AD bit reported by
+`discover()` and `verify()` is whatever that resolver returns. Pass
+`nameservers=` to `discover()`, `discover_at_fqdn()` or `verify()` to use a
+different one for that call only. The override is held in a context variable, so
+it applies to the tasks the call gathers and does not leak into concurrent calls.
+
+```python
+from dns_aid import discover, verify
+
+result = await discover("example.com", nameservers="10.53.0.3")
+result = await verify("chat.example.com", nameservers=["10.53.0.3", "2001:db8::53"])
+```
+
+Accepted forms: `10.53.0.3`, `2001:db8::53`, `10.53.0.3#5353`, `10.53.0.3:5353`,
+`[2001:db8::53]:5353`, and `https://dns.example/dns-query` (DoH). A bare IPv6 address
+uses port 53. Hostnames are rejected. A bad value raises `ValueError`.
+
+| Function | Description |
+|----------|-------------|
+| `parse_nameserver(value)` | Parse one string into a `dns.nameserver.Nameserver`. Raises `ValueError`. |
+| `parse_nameservers(values)` | Parse a string, a comma-separated string, or a sequence into a list. |
+| `use_nameservers(values)` | Context manager that applies the override to lookups made inside the block. `None` or an empty list keeps the current setting. |
+| `current_nameservers()` | The override in effect as a list of strings (`[]` means the system resolver). |
+| `make_resolver()` | Build the `dns.asyncresolver.Resolver` the core lookups use, honouring the override. |
+| `scoped_nameservers` | Decorator for an async function that takes a `nameservers=` keyword; runs it inside `use_nameservers`. |
+
+HTTP fetches (capability documents, agent cards, JWKS) still resolve their hostnames
+through the system resolver.
 
 ---
 
@@ -1133,6 +1177,10 @@ dns-aid discover example.com --use-http-index
 # Verify an agent
 dns-aid verify my-agent.example.com
 
+# Query a chosen recursive resolver instead of the system one
+dns-aid discover example.com --resolver 10.53.0.3
+dns-aid verify my-agent.example.com --resolver https://dns.example/dns-query
+
 # List all agents in a zone
 dns-aid list example.com
 
@@ -1149,6 +1197,15 @@ dns-aid zones
 dns-aid index list example.com           # List agents in domain's index
 dns-aid index sync example.com           # Sync index with actual DNS records
 ```
+
+#### `--resolver` (discover, verify)
+
+`--resolver` (alias `--nameserver`, repeatable) sends the command's DNS lookups to the
+given recursive resolver instead of the one in `/etc/resolv.conf`. It takes an IP address,
+`IP#port`, `IP:port`, `[v6]:port` or an `https://` DoH URL, and a comma-separated list is
+accepted. The DNSSEC results are that resolver's AD bit, so use a validating resolver you
+trust. An invalid value exits with status 64. `verify` prints the resolver and names it in
+`dnssec_note`; `discover --json` adds a `resolver` key only when the option is used.
 
 ### Agent Communication Commands
 
@@ -1278,13 +1335,19 @@ dns-aid-mcp --transport http --host 0.0.0.0 --port 8000
 | Tool | Description |
 |------|-------------|
 | `publish_agent_to_dns` | Publish an agent to DNS (auto-updates index) |
-| `discover_agents_via_dns` | Discover agents at a domain (supports `use_http_index` param) |
-| `verify_agent_dns` | Verify agent DNS records |
+| `discover_agents_via_dns` | Discover agents at a domain (supports `use_http_index` and `resolver` params) |
+| `verify_agent_dns` | Verify agent DNS records (supports `resolver` param) |
 | `list_published_agents` | List all agents in a zone |
 | `delete_agent_from_dns` | Delete an agent from DNS (auto-updates index) |
 | `list_agent_index` | List agents in domain's index |
 | `sync_agent_index` | Sync index with actual DNS records |
 | `send_a2a_message` | Send a message to an A2A agent. Accepts `domain` + `name` (discover-first) or `endpoint` (direct). |
+
+`discover_agents_via_dns` and `verify_agent_dns` take `resolver: list[str]`, passed to
+`nameservers=`. The MCP layer is stricter than the CLI and SDK: only plain IP addresses on
+port 53 are accepted. DoH URLs and custom ports are rejected with a `validation_error`,
+because a tool caller could otherwise make the server issue HTTPS requests to an arbitrary
+URL or probe arbitrary UDP/TCP ports.
 
 ### Health Endpoints (HTTP Transport)
 
