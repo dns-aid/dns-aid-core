@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`--resolver` / `nameservers=` to choose the recursive resolver for `discover` and
+  `verify`.** Lookups used `/etc/resolv.conf`, so the reported AD bit was whatever the
+  host's resolver said. `dns-aid discover` and `dns-aid verify` take `--resolver`
+  (alias `--nameserver`, repeatable: IP, `IP#port`, `[v6]:port` or an `https://` DoH
+  URL); `discover()`, `discover_at_fqdn()` and `verify()` take `nameservers=`; the MCP
+  tools take `resolver=`, limited to plain IPs on port 53. New public module
+  `dns_aid.core.resolver`. HTTP fetches still use the system resolver.
+
 ### Security
 
 - **`resolve_mcp_endpoint()` now applies the SSRF guard before probing
@@ -49,6 +59,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name the record was found at: after a CNAME it is the CNAME target, after an
   AliasMode hop the alias target. An AliasMode record with target `.` (service
   unavailable, §2.5.1) is still not an agent.
+- **Discovery picks SVCB records by protocol and SvcPriority, not RRset
+  order** (#323). At an owner with one SVCB record per protocol (draft-02
+  §3.1.1), the reported protocol followed the resolver's RRset rotation and
+  only one protocol was ever returned. `discover()` without `name`, and with
+  `name` but no `protocol`, now returns one agent per protocol at the owner,
+  lowest SvcPriority first. With both `name` and `protocol`, only the record
+  for that protocol is returned, or no agent if the owner has none (it used to
+  return whichever record came first). An RRset holding an AliasMode record
+  now ignores the ServiceMode records beside it (RFC 9460 §2.4.2).
 - **`sync_index` derives an entry's protocol the way discovery does**: the
   `bap` token, then each `alpn` id, first one that is a modeled protocol. A
   marker token such as `bap=webmcp` produced `site:webmcp`, which discovery
