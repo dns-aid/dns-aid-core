@@ -16,6 +16,7 @@ The DNS-AID specification is defined in the IETF draft: https://datatracker.ietf
   - [discover()](#discover)
   - [verify()](#verify)
   - [Resolver selection](#resolver-selection)
+  - [Descriptor digest checks](#descriptor-digest-checks)
 - [Domain Control Validation (DCV)](#domain-control-validation-dcv)
   - [dcv.issue()](#dcvissue)
   - [dcv.place()](#dcvplace)
@@ -335,6 +336,12 @@ async def verify(
 
 `VerifyResult` - Contains security validation results and score.
 
+When the name has several SVCB records, `verify()` reports the one with the lowest
+SvcPriority (RFC 9460 §2.4.1), not the first one in the answer. It also checks the
+`cap-sha256` of every ServiceMode record that publishes one against the descriptor
+actually served and reports the result in `cap_sha256_status`. See
+[Descriptor digest checks](#descriptor-digest-checks).
+
 #### Example
 
 ```python
@@ -346,6 +353,7 @@ print(f"Record exists: {result.record_exists}")
 print(f"DNSSEC valid: {result.dnssec_valid}")
 print(f"Security Score: {result.security_score}/100")
 print(f"Rating: {result.security_rating}")
+print(f"cap-sha256: {result.cap_sha256_status} {result.cap_sha256_note}")
 ```
 
 ---
@@ -381,6 +389,45 @@ uses port 53. Hostnames are rejected. A bad value raises `ValueError`.
 
 HTTP fetches (capability documents, agent cards, JWKS) still resolve their hostnames
 through the system resolver.
+
+---
+
+### Descriptor digest checks
+
+A `cap-sha256` SvcParam pins the descriptor a record points to. Discovery refuses a
+record whose served descriptor does not match (draft-02 §6.1), and `verify()` runs the
+same check so it does not rate such a record as healthy. The helpers live in
+`dns_aid.core.cap_fetcher`:
+
+```python
+from dns_aid.core.cap_fetcher import cap_digest, check_cap_digest, descriptor_url
+
+url = descriptor_url(None, "agent-card.json", "chat.example.com")
+# "https://chat.example.com/.well-known/agent-card.json"
+status, served = await check_cap_digest(url, published_cap_sha256)
+if status == "mismatch":
+    print(f"published {published_cap_sha256}, served {served}")
+```
+
+| Function | Description |
+|----------|-------------|
+| `cap_digest(content)` | The `cap-sha256` form of a digest: unpadded base64url SHA-256 of `content` (bytes). |
+| `descriptor_url(cap_uri, well_known_path, target)` | The URL a pin applies to, with the same precedence as discovery: an `https://` `cap` first, else `well-known` on `target` (a bare RFC 8615 suffix or an absolute origin path). Returns `None` when neither gives an https URL or the `well-known` value fails validation. Raises `ValueError` when it would need `target` and `target` is empty: the caller substitutes the owner name for a TargetName of `.`. |
+| `check_cap_digest(url, expected_sha256, timeout=10.0)` | Fetch `url` through the SSRF-guarded fetcher and return `(status, actual_digest)`. `status` is `"match"`, `"mismatch"` or `"unverified"` (blocked, non-200, too large or a transport error; `actual_digest` is then `None`). Never raises for network errors. |
+
+The comparison is exact, the same as discovery's. A published value with `=` padding or
+leading or trailing whitespace is a mismatch.
+
+For a ServiceMode record with TargetName `.`, the descriptor host is the record's owner
+name (RFC 9460 §2.5.2): the CNAME target when the query followed a CNAME, else the queried
+name. An AliasMode record is never checked; its `.` means "no service" (§2.5.1). The
+`well-known` value is decoded from the raw SvcParam as discovery does, so both the plain
+string and the length-prefixed list form give the same URL.
+
+Redirects are followed (at most 3), and `dns_aid.utils.url_safety.safe_fetch_bytes` runs
+each redirect hop through `validate_fetch_url_async` before sending it. A hop to a
+non-public address or to plain `http` raises `UnsafeURLError`, which `check_cap_digest`
+reports as `"unverified"` and discovery's `fetch_cap_document` treats as a failed fetch.
 
 ---
 
@@ -715,24 +762,30 @@ Result of verifying an agent's DNS records.
 | `dane_valid` | `bool \| None` | DANE/TLSA verified |
 | `endpoint_reachable` | `bool` | Endpoint responds |
 | `endpoint_latency_ms` | `float \| None` | Response time |
+| `cap_sha256_status` | `str \| None` | `cap-sha256` against the descriptor actually served: `"match"`, `"mismatch"`, `"unverified"` (pinned, but the descriptor could not be fetched or has no https URL) or `"absent"` (no record publishes `cap-sha256`). `None` when no SVCB record was found. With several ServiceMode records, any mismatch gives `"mismatch"`, else any unchecked pin gives `"unverified"`. |
+| `cap_sha256_note` | `str` | Detail for `cap_sha256_status`: the descriptor URL, and on a mismatch the published and served digests |
 
 #### Properties
 
 | Property | Type | Description |
 |----------|------|-------------|
 | `security_score` | `int` | Security score (0-100) |
-| `security_rating` | `str` | "Excellent", "Good", "Fair", or "Poor" |
+| `security_rating` | `str` | "Excellent" (85+), "Good" (70+), "Fair" (50+) or "Poor". Always "Poor" on a `cap-sha256` mismatch. |
 
 #### Security Scoring
 
 | Check | Points |
 |-------|--------|
 | Record exists | 20 |
-| SVCB valid | 20 |
+| SVCB valid (withheld on a `cap-sha256` mismatch) | 20 |
 | DNSSEC valid | 30 |
-| DANE valid | 15 |
+| DANE valid (only with DNSSEC valid) | 15 |
 | Endpoint reachable | 15 |
 | **Total** | **100** |
+
+A `cap-sha256` mismatch means discovery refuses the record, so it earns no SVCB points and
+rates "Poor" whatever the score: a record that passes every other check shows
+`80/100 (Poor)`. `"absent"` and `"unverified"` do not change the score.
 
 ---
 
@@ -1207,6 +1260,13 @@ accepted. The DNSSEC results are that resolver's AD bit, so use a validating res
 trust. An invalid value exits with status 64. `verify` prints the resolver and names it in
 `dnssec_note`; `discover --json` adds a `resolver` key only when the option is used.
 
+#### `verify` and `cap-sha256`
+
+When an SVCB record was found, `dns-aid verify` prints a `cap-sha256 matches served
+descriptor` line: a check for `match`, a cross for `mismatch`, and a circle for
+`unverified` or `absent`. The line below it is `cap_sha256_note`. A mismatch rates the
+record "Poor". See [Descriptor digest checks](#descriptor-digest-checks).
+
 ### Agent Communication Commands
 
 ```bash
@@ -1348,6 +1408,9 @@ dns-aid-mcp --transport http --host 0.0.0.0 --port 8000
 port 53 are accepted. DoH URLs and custom ports are rejected with a `validation_error`,
 because a tool caller could otherwise make the server issue HTTPS requests to an arbitrary
 URL or probe arbitrary UDP/TCP ports.
+
+`verify_agent_dns` also returns `cap_sha256_status` and `cap_sha256_note`, with the same
+values as [`VerifyResult`](#verifyresult).
 
 ### Health Endpoints (HTTP Transport)
 
