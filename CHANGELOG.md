@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`resolve_mcp_endpoint()` now applies the SSRF guard before probing
+  `/.well-known/agent.json`.** The host comes from DNS, which the endpoint's
+  publisher controls, so the probe now goes through `validate_fetch_url` like
+  every other DNS- or metadata-derived fetch. A blocked URL (private, loopback,
+  link-local) is not fetched and the `/mcp` convention is used; the
+  `DNS_AID_FETCH_ALLOWLIST` override applies as elsewhere.
 - **Bumped dependency floors to clear the Dependency Audit gate** — `mcp` to
   `>=1.30.0` (CVE-2026-59951, unreclaimed stateful Streamable HTTP sessions),
   `pyjwt` to `>=2.15.0` (PYSEC-2026-4140..4152 and PYSEC-2026-4183),
@@ -36,6 +42,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks were skipped. The owner is the name the answer was found at, so
   behind a CNAME it is the canonical name. An AliasMode `0 .` (§2.5.1: no
   service) stays invalid.
+
+- **`dns-aid index sync` no longer writes `protocol=unknown` on real DNS
+  backends.** The sync read each agent's protocol from
+  `record["data"]["params"]`, which only `MockBackend` supplies; Route 53,
+  Cloudflare, NS1, Cloud DNS, ddns, Akamai, BloxOne and NIOS return SVCB rdata
+  as text in `record["values"]`. A sync therefore replaced a correct
+  `_index._agents` entry such as `chat:mcp` with `chat:unknown`. The protocol is
+  now read from the SVCB rdata (`bap`/`key65402`, then `alpn`), keeping
+  `data.params` as the mock fallback (#227).
+
+### Fixed
+
+- **`AgentClient.invoke()` now resolves the MCP endpoint path for
+  DNS-discovered agents.** SVCB records carry a host and port but no path, so
+  an agent for which discovery found no path was called at the bare host and
+  failed (HTTP 405, then the legacy fallback). `invoke()` now applies the same
+  resolution as `call_mcp_tool` and `list_mcp_tools`: the `endpoints.mcp` path
+  from `/.well-known/agent.json`, else the `/mcp` convention. Endpoints that
+  already carry a path are unchanged, and signals and spans still report the
+  discovered endpoint (#248).
+
+- **`well-known` (key65409) in the draft-mk-dnsop-svcb-well-known-01 format
+  is now understood** (#317). That format is a list of entries, each a
+  2-octet length followed by the suffix; dns-aid read the whole value as one
+  string, so a catalog pointer in it fell back to `ai-catalog.json` without a
+  word. Both formats are accepted: a value is read as wk-01 only when the
+  length prefixes walk it exactly, otherwise as the plain string DNS-AID
+  publishes. With several suffixes the first valid one is used. A catalog
+  pointer whose `well-known` is present but unusable is now skipped with a
+  `catalog_pointer.well_known_malformed` warning instead of fetching the
+  default filename. On agent records an invalid `well-known` no longer drops
+  the whole agent; the record is kept and only its descriptor fetch skipped.
 
 ## [0.28.1] - 2026-08-09
 
