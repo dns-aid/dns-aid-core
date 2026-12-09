@@ -640,6 +640,20 @@ async def discover(
     return result
 
 
+def _rrset_owner(answers: object, queried: str) -> str:
+    """Owner name of the RRset in ``answers``, without the trailing dot.
+
+    RFC 9460 §2.5.2: a ServiceMode TargetName of "." means the owner of the
+    record, which after a CNAME is the CNAME's target, not the queried name.
+    dnspython reports it as ``Answer.canonical_name``; anything else (no
+    answer object, tests passing plain lists) falls back to ``queried``.
+    """
+    canonical = getattr(answers, "canonical_name", None)
+    if canonical is None:
+        return queried.rstrip(".")
+    return str(canonical).rstrip(".") or queried.rstrip(".")
+
+
 async def _query_single_agent(
     domain: str,
     name: str,
@@ -710,12 +724,20 @@ async def _query_single_agent(
                 return None
 
         for rdata in answers:
+            # Owner of the ServiceMode record we end up parsing: the name the
+            # RRset was found at (the CNAME target if the query followed one),
+            # or the alias target's owner when AliasMode is followed below.
+            service_owner = _rrset_owner(answers, fqdn)
             # AliasMode (priority 0): follow alias to canonical name
             # Per RFC 9460 and IETF draft Section 4.4.2, AliasMode maps a
             # friendly name to a canonical SVCB owner name.
             if rdata.priority == 0:
                 alias_target = str(rdata.target).rstrip(".")
-                if alias_target and alias_target != ".":
+                if not alias_target:
+                    # RFC 9460 §2.5.1: AliasMode with TargetName "." means
+                    # the service is not available. Not an agent.
+                    return None
+                if alias_target != ".":
                     logger.debug(
                         "Following SVCB AliasMode",
                         fqdn=fqdn,
@@ -727,6 +749,7 @@ async def _query_single_agent(
                         for alias_rdata in answers:
                             if alias_rdata.priority > 0:
                                 rdata = alias_rdata
+                                service_owner = _rrset_owner(answers, alias_target)
                                 break
                         else:
                             return None  # No ServiceMode record found
@@ -736,6 +759,11 @@ async def _query_single_agent(
 
             # Parse ServiceMode SVCB record
             target = str(rdata.target).rstrip(".")
+            if not target:
+                # RFC 9460 §2.5.2: in ServiceMode a TargetName of "." means
+                # the owner name itself. Stripping the dot left "", which
+                # failed AgentRecord validation and dropped the record.
+                target = service_owner.rstrip(".")
 
             # Extract standard parameters
             port = 443
@@ -785,7 +813,7 @@ async def _query_single_agent(
 
             cap_uri = custom_params.get("cap")
             cap_sha256 = custom_params.get("cap-sha256")
-            well_known_path = custom_params.get("well-known")
+            well_known_path = _well_known_from_rdata(rdata, fqdn, custom_params.get("well-known"))
             # draft-02 §5.1 (Bulk Agent Protocol, experimental): `bap`
             # carries a single agent-protocol identifier per record in
             # either bare (``mcp``) or versioned (``mcp=1.0``) form.
@@ -1072,6 +1100,48 @@ async def _query_single_agent(
 from dns_aid.core.models import DNS_AID_KEY_MAP, DNS_AID_KEY_MAP_REVERSE  # noqa: E402
 
 _DNS_AID_KEY_NAMES: frozenset[str] = frozenset(DNS_AID_KEY_MAP.keys())
+
+
+def _well_known_from_rdata(rdata: Any, fqdn: str, text_value: str | None) -> str | None:
+    """The record's ``well-known`` suffix, decoded from the raw SvcParam bytes.
+
+    Handles both the plain string DNS-AID publishes and the
+    draft-mk-dnsop-svcb-well-known-01 length-prefixed list (#317); with
+    several suffixes the first one that validates is used. The text
+    rendering is only a fallback for rdata without raw params. An
+    undecodable or invalid value is logged and treated as absent: the
+    record is kept, its descriptor just isn't fetched.
+    """
+    from dns_aid.core.well_known import WellKnownDecodeError, read_well_known
+    from dns_aid.utils.validation import ValidationError, validate_well_known_path
+
+    try:
+        suffixes = read_well_known(rdata)
+    except WellKnownDecodeError as exc:
+        logger.warning(
+            "well-known SvcParamKey undecodable — skipping descriptor fetch",
+            fqdn=fqdn,
+            reason=str(exc),
+        )
+        return None
+    if suffixes is None:
+        suffixes = [text_value] if text_value else []
+    for suffix in suffixes:
+        try:
+            validate_well_known_path(suffix)
+        except ValidationError:
+            continue
+        return suffix
+    if suffixes:
+        # Keep the record, skip only the descriptor fetch. Passing the invalid
+        # value on made AgentRecord validation reject it, which dropped the
+        # whole agent with nothing above debug level.
+        logger.warning(
+            "well-known SvcParamKey rejected — skipping descriptor fetch",
+            fqdn=fqdn,
+            well_known=suffixes,
+        )
+    return None
 
 
 def _parse_svcb_custom_params(svcb_text: str) -> dict[str, str]:

@@ -46,6 +46,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A ServiceMode TargetName of `.` now resolves to the owner name** (RFC 9460
+  §2.5.2). Discovery stripped the dot, left an empty `target_host`, and the
+  record failed validation and was dropped without a warning. The owner is the
+  name the record was found at: after a CNAME it is the CNAME target, after an
+  AliasMode hop the alias target. An AliasMode record with target `.` (service
+  unavailable, §2.5.1) is still not an agent.
+- **`sync_index` derives an entry's protocol the way discovery does**: the
+  `bap` token, then each `alpn` id, first one that is a modeled protocol. A
+  marker token such as `bap=webmcp` produced `site:webmcp`, which discovery
+  cannot parse, so the agent vanished from index-based discovery.
+
 - **`dns-aid index sync` no longer writes `protocol=unknown` on real DNS
   backends.** The sync read each agent's protocol from
   `record["data"]["params"]`, which only `MockBackend` supplies; Route 53,
@@ -65,6 +76,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `/.well-known/agent.json`, else the `/mcp` convention. Endpoints that
   already carry a path are unchanged, and signals and spans still report the
   discovered endpoint (#248).
+
+- **`well-known` (key65409) in the draft-mk-dnsop-svcb-well-known-01 format
+  is now understood** (#317). That format is a list of entries, each a
+  2-octet length followed by the suffix; dns-aid read the whole value as one
+  string, so a catalog pointer in it fell back to `ai-catalog.json` without a
+  word. Both formats are accepted: a value is read as wk-01 only when the
+  length prefixes walk it exactly, otherwise as the plain string DNS-AID
+  publishes. With several suffixes the first valid one is used. A catalog
+  pointer whose `well-known` is present but unusable is now skipped with a
+  `catalog_pointer.well_known_malformed` warning instead of fetching the
+  default filename. On agent records an invalid `well-known` no longer drops
+  the whole agent; the record is kept and only its descriptor fetch skipped.
 
 ## [0.28.1] - 2026-08-09
 
