@@ -34,6 +34,7 @@ import hashlib
 import os
 import ssl
 import time
+from collections.abc import Sequence
 from datetime import UTC
 
 import dns.asyncresolver
@@ -43,12 +44,19 @@ import dns.resolver
 import httpx
 import structlog
 
-from dns_aid.core.models import DNSSECDetail, TLSDetail, VerifyResult
+from dns_aid.core.models import CapSha256Status, DNSSECDetail, TLSDetail, VerifyResult
+from dns_aid.core.resolver import current_nameservers, make_resolver, scoped_nameservers
 
 logger = structlog.get_logger(__name__)
 
 
-async def verify(fqdn: str, *, verify_dane_cert: bool = False) -> VerifyResult:
+@scoped_nameservers
+async def verify(
+    fqdn: str,
+    *,
+    verify_dane_cert: bool = False,
+    nameservers: str | Sequence[str] | None = None,
+) -> VerifyResult:
     """
     Verify DNS-AID records for an agent.
 
@@ -65,6 +73,10 @@ async def verify(fqdn: str, *, verify_dane_cert: bool = False) -> VerifyResult:
         verify_dane_cert: If True, perform full DANE certificate matching
                          (connect to endpoint and compare TLS cert against
                          TLSA record). Default False (existence check only).
+        nameservers: Recursive resolver(s) to query instead of the system
+                     resolver: an IP address, ``IP#port``, an ``https://``
+                     DoH URL, or a list. ``dnssec_valid`` is that resolver's
+                     AD bit. See :mod:`dns_aid.core.resolver`.
 
     Returns:
         VerifyResult with security validation results
@@ -88,6 +100,9 @@ async def verify(fqdn: str, *, verify_dane_cert: bool = False) -> VerifyResult:
     dnssec_detail = await _check_dnssec_detail(fqdn)
     result.dnssec_detail = dnssec_detail
     result.dnssec_valid = dnssec_detail.validated
+    resolvers = current_nameservers()
+    if resolvers:
+        result.dnssec_note += f" (resolver: {', '.join(resolvers)})"
 
     # 3. Check DANE/TLSA (if target is available)
     # Per IETF draft Section 4.4.1, DANE TLSA SHOULD be used to bind
@@ -134,6 +149,16 @@ async def verify(fqdn: str, *, verify_dane_cert: bool = False) -> VerifyResult:
     if target and port:
         result.tls_detail = await _check_tls(target, port)
 
+    # 6. Compare cap-sha256 with the descriptor actually served. A mismatch
+    # means a compliant consumer refuses the record (draft-02 §6.1), so it
+    # withholds the SVCB points in security_score and rates the record
+    # Poor. No pin, or a pin that could not be checked, is reported but does
+    # not change the score.
+    if svcb_data:
+        result.cap_sha256_status, result.cap_sha256_note = await _check_cap_pins(
+            svcb_data.get("cap_pins", [])
+        )
+
     logger.info(
         "Verification complete",
         fqdn=fqdn,
@@ -151,7 +176,7 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
     Returns dict with target, port, and validity info, or None if not found.
     """
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
 
         # Query SVCB record
         try:
@@ -164,7 +189,11 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
                 logger.debug("No SVCB/HTTPS record found", fqdn=fqdn)
                 return None
 
-        for rdata in answers:
+        # Lowest SvcPriority first (RFC 9460 §2.4.1) so the record reported
+        # does not depend on the order the resolver returned the RRset in.
+        ordered = sorted(answers, key=lambda r: r.priority)
+        pins = _cap_pins(ordered, answers)
+        for rdata in ordered:
             target = str(rdata.target).rstrip(".")
 
             # Extract port from params
@@ -191,6 +220,7 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
                 "port": port,
                 "valid": is_valid,
                 "priority": rdata.priority,
+                "cap_pins": pins,
             }
 
     except dns.resolver.NXDOMAIN:
@@ -199,6 +229,84 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
         logger.debug("SVCB query failed", fqdn=fqdn, error=str(e))
 
     return None
+
+
+def _cap_pins(rdatas: list, answers) -> list[dict]:
+    """``cap`` / ``cap-sha256`` / ``well-known`` of each ServiceMode rdata.
+
+    ``answers`` is the dnspython Answer the rdatas came from: its
+    ``canonical_name`` is the owner that a TargetName of ``.`` stands for.
+    """
+    from dns_aid.core.discoverer import _parse_svcb_custom_params, _well_known_from_rdata
+
+    pins = []
+    for rdata in rdatas:
+        # AliasMode carries no descriptor, and its "." means "no service"
+        # (RFC 9460 §2.5.1), so it is never turned into a host here.
+        if rdata.priority == 0:
+            continue
+        target = str(rdata.target).rstrip(".")
+        if not target:
+            # RFC 9460 §2.5.2: in ServiceMode a TargetName of "." means the
+            # record's owner name: the canonical name when a CNAME was
+            # followed, else the queried name. Without this the well-known
+            # URL had no host, the pin came back "unverified" and a wrong
+            # pin kept the full score.
+            target = answers.canonical_name.to_text().rstrip(".")
+        params = _parse_svcb_custom_params(str(rdata))
+        pins.append(
+            {
+                "target": target,
+                "cap": params.get("cap"),
+                "cap_sha256": params.get("cap-sha256"),
+                # Decoded from the raw SvcParam the way discovery does it
+                # (plain string or a wk-01 length-prefixed list), so both
+                # pick the same descriptor URL.
+                "well_known": _well_known_from_rdata(rdata, target, params.get("well-known")),
+            }
+        )
+    return pins
+
+
+async def _check_cap_pins(pins: list[dict]) -> tuple[CapSha256Status, str]:
+    """Compare every published ``cap-sha256`` with the descriptor served.
+
+    Returns ``(status, note)``. Status is ``mismatch`` if any pin does not
+    match, else ``unverified`` if any pin could not be checked, else
+    ``match``; ``absent`` when no record carries ``cap-sha256``.
+    """
+    from dns_aid.core.cap_fetcher import check_cap_digest, descriptor_url
+
+    pinned = [p for p in pins if p.get("cap_sha256")]
+    if not pinned:
+        return "absent", "No cap-sha256 published; descriptor integrity not pinned"
+
+    outcomes: list[tuple[CapSha256Status, str]] = []
+    for pin in pinned:
+        url = descriptor_url(pin.get("cap"), pin.get("well_known"), pin["target"])
+        expected = pin["cap_sha256"]
+        if url is None:
+            outcomes.append(("unverified", "cap-sha256 published but no https descriptor URL"))
+            continue
+        status, actual = await check_cap_digest(url, expected)
+        if status == "match":
+            outcomes.append(("match", f"cap-sha256 matches {url}"))
+        elif status == "mismatch":
+            outcomes.append(
+                (
+                    "mismatch",
+                    f"cap-sha256 mismatch for {url}: published {expected}, served {actual}",
+                )
+            )
+        else:
+            outcomes.append(("unverified", f"cap-sha256 not checked: could not fetch {url}"))
+
+    wanted: CapSha256Status
+    for wanted in ("mismatch", "unverified", "match"):
+        notes = [n for st, n in outcomes if st == wanted]
+        if notes:
+            return wanted, "; ".join(notes)
+    return "absent", ""  # unreachable
 
 
 def _response_carries_rrsig(response) -> bool:
@@ -259,7 +367,7 @@ async def _check_dnssec_with_evidence(fqdn: str) -> tuple[bool, bool]:
     """
     signed = False
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
 
         # Enable DNSSEC validation
         resolver.use_edns(edns=0, ednsflags=dns.flags.DO)
@@ -344,7 +452,7 @@ async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:
     detail = DNSSECDetail()
 
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
         resolver.use_edns(edns=0, ednsflags=dns.flags.DO)
 
         # Check AD flag on SVCB (or TXT fallback)
@@ -531,7 +639,7 @@ async def _check_dane(target: str, port: int, *, verify_cert: bool = False) -> b
     tlsa_fqdn = f"_{port}._tcp.{target}"
 
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
         # Ask for the DNSSEC records so the AD flag on the reply is meaningful.
         resolver.use_edns(0, dns.flags.DO, 4096)
         answers = await resolver.resolve(tlsa_fqdn, "TLSA")

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`--resolver` / `nameservers=` to choose the recursive resolver for `discover` and
+  `verify`.** Lookups used `/etc/resolv.conf`, so the reported AD bit was whatever the
+  host's resolver said. `dns-aid discover` and `dns-aid verify` take `--resolver`
+  (alias `--nameserver`, repeatable: IP, `IP#port`, `[v6]:port` or an `https://` DoH
+  URL); `discover()`, `discover_at_fqdn()` and `verify()` take `nameservers=`; the MCP
+  tools take `resolver=`, limited to plain IPs on port 53. New public module
+  `dns_aid.core.resolver`. HTTP fetches still use the system resolver.
+
 ### Security
 
 - **`resolve_mcp_endpoint()` now applies the SSRF guard before probing
@@ -33,8 +43,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Added a `pyasn1>=0.6.5` floor to the `cloud-dns` extra**
   (CVE-2026-119194..119197). It is pulled transitively via `google-auth` ->
   `pyasn1-modules`.
+- **`safe_fetch_bytes()` checks every redirect hop against the SSRF policy.** Only
+  the first URL was vetted, so a public descriptor host could redirect the fetch to
+  a private, loopback or metadata address, or to plain `http`. Each hop now goes
+  through `validate_fetch_url_async()` and a refused hop raises `UnsafeURLError`.
+  This covers discovery's `fetch_cap_document()` as well as `dns-aid verify`: the
+  descriptor counts as not fetched, so the record is kept with
+  `cap_sha256_verified=False`. A hop's address is vetted but not pinned, so DNS
+  rebinding on a redirect hop is not covered.
 
 ### Fixed
+
+- **`dns-aid verify` now checks `cap-sha256` against the descriptor actually
+  served.** It scored a record 100/100 without fetching the descriptor, so a
+  record that discovery refuses (draft-02 §6.1) still verified as Excellent.
+  `VerifyResult` gains `cap_sha256_status` (`match`, `mismatch`, `unverified`,
+  `absent`) and `cap_sha256_note`, also returned by the MCP `verify_agent_dns`
+  tool and printed by the CLI. A mismatch withholds the 20 SVCB points and rates
+  the record "Poor"; `unverified` and `absent` do not change the score. The
+  descriptor URL follows discovery's precedence and well-known decoding, uses the
+  owner name for a ServiceMode TargetName of `.`, and the digest is compared
+  exactly, so a padded or whitespace-trailing value is a mismatch in both.
+  New helpers in `dns_aid.core.cap_fetcher`: `cap_digest()`, `descriptor_url()`
+  and `check_cap_digest()`. `verify` also reports the lowest-SvcPriority record
+  instead of the first in the answer, so the reported target and port can change
+  for names with several SVCB records.
+- **A ServiceMode TargetName of `.` now resolves to the owner name** (RFC 9460
+  §2.5.2). Discovery stripped the dot, left an empty `target_host`, and the
+  record failed validation and was dropped without a warning. The owner is the
+  name the record was found at: after a CNAME it is the CNAME target, after an
+  AliasMode hop the alias target. An AliasMode record with target `.` (service
+  unavailable, §2.5.1) is still not an agent.
+- **Discovery picks SVCB records by protocol and SvcPriority, not RRset
+  order** (#323). At an owner with one SVCB record per protocol (draft-02
+  §3.1.1), the reported protocol followed the resolver's RRset rotation and
+  only one protocol was ever returned. `discover()` without `name`, and with
+  `name` but no `protocol`, now returns one agent per protocol at the owner,
+  lowest SvcPriority first. With both `name` and `protocol`, only the record
+  for that protocol is returned, or no agent if the owner has none (it used to
+  return whichever record came first). An RRset holding an AliasMode record
+  now ignores the ServiceMode records beside it (RFC 9460 §2.4.2).
+- **`sync_index` derives an entry's protocol the way discovery does**: the
+  `bap` token, then each `alpn` id, first one that is a modeled protocol. A
+  marker token such as `bap=webmcp` produced `site:webmcp`, which discovery
+  cannot parse, so the agent vanished from index-based discovery.
 
 - **`dns-aid index sync` no longer writes `protocol=unknown` on real DNS
   backends.** The sync read each agent's protocol from
@@ -55,6 +107,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `/.well-known/agent.json`, else the `/mcp` convention. Endpoints that
   already carry a path are unchanged, and signals and spans still report the
   discovered endpoint (#248).
+
+- **`well-known` (key65409) in the draft-mk-dnsop-svcb-well-known-01 format
+  is now understood** (#317). That format is a list of entries, each a
+  2-octet length followed by the suffix; dns-aid read the whole value as one
+  string, so a catalog pointer in it fell back to `ai-catalog.json` without a
+  word. Both formats are accepted: a value is read as wk-01 only when the
+  length prefixes walk it exactly, otherwise as the plain string DNS-AID
+  publishes. With several suffixes the first valid one is used. A catalog
+  pointer whose `well-known` is present but unusable is now skipped with a
+  `catalog_pointer.well_known_malformed` warning instead of fetching the
+  default filename. On agent records an invalid `well-known` no longer drops
+  the whole agent; the record is kept and only its descriptor fetch skipped.
 
 ## [0.28.1] - 2026-08-09
 
