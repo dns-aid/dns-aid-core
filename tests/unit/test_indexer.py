@@ -873,3 +873,121 @@ class TestSyncIndexRoute53Shape:
         written = create_txt.call_args.kwargs.get("values") or create_txt.call_args.args[2]
         assert any("chat:mcp" in v for v in written)
         assert not any("unknown" in v for v in written)
+
+
+class TestSyncIndexProtocol:
+    """The index entry's protocol follows the discoverer's reconciliation."""
+
+    @pytest.mark.asyncio
+    async def test_non_protocol_bap_token_falls_back_to_alpn(self, mock_backend: MockBackend):
+        """bap=webmcp is a marker, not a protocol: the entry must be site:https.
+
+        Writing site:webmcp made the discoverer drop the entry, because it
+        cannot map ``webmcp`` to a protocol.
+        """
+        await publish(
+            name="site",
+            domain="example.com",
+            protocol="https",
+            endpoint="example.com",
+            bap="webmcp",
+            backend=mock_backend,
+        )
+
+        result = await sync_index("example.com", mock_backend)
+
+        assert result.success is True
+        assert IndexEntry(name="site", protocol="https") in result.entries
+        assert IndexEntry(name="site", protocol="webmcp") not in result.entries
+
+    @pytest.mark.asyncio
+    async def test_protocol_bap_token_still_wins(self, mock_backend: MockBackend):
+        await publish(
+            name="chat",
+            domain="example.com",
+            protocol="mcp",
+            endpoint="mcp.example.com",
+            bap="mcp=1.0",
+            backend=mock_backend,
+        )
+
+        result = await sync_index("example.com", mock_backend)
+
+        assert IndexEntry(name="chat", protocol="mcp") in result.entries
+
+    @pytest.mark.asyncio
+    async def test_bap_reported_by_name_is_reconciled(self, mock_backend: MockBackend):
+        """A backend that reports the param as ``bap`` (not key65402) must not yield site:webmcp."""
+        await mock_backend.create_svcb_record(
+            zone="example.com",
+            name="site",
+            priority=1,
+            target="example.com.",
+            params={"alpn": "https", "port": "443", "bap": "webmcp"},
+        )
+        await mock_backend.create_txt_record(
+            zone="example.com", name="site", values=["version=1.0.0"]
+        )
+
+        result = await sync_index("example.com", mock_backend)
+
+        assert IndexEntry(name="site", protocol="https") in result.entries
+        assert IndexEntry(name="site", protocol="webmcp") not in result.entries
+
+    @pytest.mark.asyncio
+    async def test_bap_reported_as_key65402_is_read(self, mock_backend: MockBackend):
+        """The numeric form carries the protocol too; alpn=h2 must not win over bap=mcp."""
+        await mock_backend.create_svcb_record(
+            zone="example.com",
+            name="chat",
+            priority=1,
+            target="mcp.example.com.",
+            params={"alpn": "h2", "port": "443", "key65402": "mcp"},
+        )
+        await mock_backend.create_txt_record(
+            zone="example.com", name="chat", values=["version=1.0.0"]
+        )
+
+        result = await sync_index("example.com", mock_backend)
+
+        assert IndexEntry(name="chat", protocol="mcp") in result.entries
+
+
+class TestSyncIndexProtocolFromValues:
+    """The reconciliation above, on the rdata-text shape real backends return."""
+
+    @pytest.mark.asyncio
+    async def test_non_protocol_bap_falls_back_to_alpn(self):
+        backend = _ValuesOnlyBackend()
+        _seed_agent(backend, "site", '1 example.com. alpn="https" port="443" key65402="webmcp"')
+
+        result = await sync_index("example.com", backend)
+
+        assert result.entries == [IndexEntry(name="site", protocol="https")]
+
+    @pytest.mark.asyncio
+    async def test_non_protocol_bap_by_name_falls_back_to_alpn(self):
+        backend = _ValuesOnlyBackend()
+        _seed_agent(backend, "site", "1 example.com. alpn=https port=443 bap=webmcp")
+
+        result = await sync_index("example.com", backend)
+
+        assert result.entries == [IndexEntry(name="site", protocol="https")]
+
+    @pytest.mark.asyncio
+    async def test_later_alpn_id_that_is_a_protocol_wins(self):
+        backend = _ValuesOnlyBackend()
+        _seed_agent(backend, "agent", '1 t.example.com. alpn="h2,mcp" port="443"')
+
+        result = await sync_index("example.com", backend)
+
+        assert result.entries == [IndexEntry(name="agent", protocol="mcp")]
+
+    @pytest.mark.asyncio
+    async def test_nothing_modeled_keeps_first_token(self):
+        backend = _ValuesOnlyBackend()
+        _seed_agent(backend, "agent", '1 t.example.com. alpn="h2" port="443"')
+
+        result = await sync_index("example.com", backend)
+
+        assert result.entries == [IndexEntry(name="agent", protocol="h2")]
