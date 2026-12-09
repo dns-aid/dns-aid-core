@@ -97,6 +97,11 @@ def descriptor_url(cap_uri: str | None, well_known_path: str | None, target: str
     Same precedence as discovery: an ``https://`` ``cap`` first, else the
     ``well-known`` value on the SVCB target (bare RFC 8615 suffix or an
     absolute origin path). Non-https ``cap`` locators are not fetchable.
+
+    ``target`` must be a host name. A ServiceMode TargetName of ``.`` stands
+    for the owner name (RFC 9460 §2.5.2) and the caller substitutes it. An
+    empty host raises ``ValueError`` instead of building ``https:///...``,
+    which would leave the pin silently unchecked.
     """
     if cap_uri and cap_uri.lower().startswith("https://"):
         return cap_uri
@@ -109,6 +114,8 @@ def descriptor_url(cap_uri: str | None, well_known_path: str | None, target: str
     except ValidationError:
         return None
     host = target.rstrip(".")
+    if not host:
+        raise ValueError("descriptor_url: empty target host (substitute the owner name for '.')")
     if path.startswith("/"):
         return f"https://{host}{path}"
     return f"https://{host}/.well-known/{path}"
@@ -147,7 +154,10 @@ async def check_cap_digest(
     if body is None:
         return "unverified", None
     actual = cap_digest(body)
-    return ("match" if actual == expected_sha256.strip() else "mismatch"), actual
+    # Exact comparison, as _verify_cap_digest does for discovery: a padded or
+    # whitespace-trailing published value is a mismatch in both, so verify
+    # never reports "match" for a record discovery refuses.
+    return ("match" if actual == expected_sha256 else "mismatch"), actual
 
 
 def _extract_string_list(data: dict[str, Any], key: str) -> list[str]:

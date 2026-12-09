@@ -1181,7 +1181,8 @@ class VerifyResult(BaseModel):
         A ``cap-sha256`` that does not match the served descriptor means a
         compliant consumer refuses the record (draft-02 §6.1; discovery
         drops it), so the record is not valid as published and earns no
-        SVCB points. A missing or uncheckable pin does not change the score.
+        SVCB points, and ``security_rating`` is ``Poor``. A missing or
+        uncheckable pin does not change the score.
         """
         score = 0
         if self.record_exists:
@@ -1204,7 +1205,14 @@ class VerifyResult(BaseModel):
 
     @property
     def security_rating(self) -> Literal["Excellent", "Good", "Fair", "Poor"]:
-        """Human-readable security rating."""
+        """Human-readable security rating.
+
+        A ``cap-sha256`` mismatch rates ``Poor`` whatever the score: discovery
+        refuses such a record (draft-02 §6.1), so it is not usable at all and
+        must not read as "Good" on the strength of its other checks.
+        """
+        if self.cap_sha256_status == "mismatch":
+            return "Poor"
         score = self.security_score
         if score >= 85:
             return "Excellent"

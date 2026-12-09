@@ -1364,7 +1364,8 @@ def verify_agent_dns(fqdn: str, resolver: list[str] | None = None) -> dict:
         - endpoint_latency_ms: Response latency if reachable
         - cap_sha256_status: "match" / "mismatch" / "unverified" / "absent"
           (cap-sha256 vs. the descriptor actually served; a mismatch withholds
-          the SVCB points). None when no record was found.
+          the SVCB points and rates the record Poor). None when no record
+          was found.
         - cap_sha256_note: Detail, including the published and served digests
         - security_score: Score from 0-100
         - security_rating: Human-readable rating (Excellent, Good, Fair, Poor)
