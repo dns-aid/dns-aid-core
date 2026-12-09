@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
 import structlog
 
+from dns_aid.backends._ownership import svcb_text_is_replaced
 from dns_aid.backends.base import DNSBackend
 
 logger = structlog.get_logger(__name__)
@@ -359,6 +360,7 @@ class CloudflareBackend(DNSBackend):
         zone_id: str,
         fqdn: str,
         record_type: str,
+        match: Callable[[dict[str, Any]], bool] | None = None,
     ) -> str | None:
         """
         Get record ID for a specific record.
@@ -367,6 +369,10 @@ class CloudflareBackend(DNSBackend):
             zone_id: Cloudflare zone ID
             fqdn: Fully qualified domain name
             record_type: DNS record type (SVCB, TXT, etc.)
+            match: Optional predicate over the API record dict. When given,
+                only a record it accepts is returned, so a write can update
+                the RR it owns instead of whichever record at the name the
+                API lists first.
 
         Returns:
             Record ID if found, None otherwise
@@ -380,9 +386,58 @@ class CloudflareBackend(DNSBackend):
         data = response.json()
 
         records = data.get("result", [])
-        if records:
-            return records[0]["id"]
+        for record in records:
+            if match is None or match(record):
+                return record["id"]
         return None
+
+    async def _get_record_ids(
+        self,
+        zone_id: str,
+        fqdn: str,
+        record_type: str,
+        match: Callable[[dict[str, Any]], bool],
+    ) -> list[str]:
+        """IDs of every record at ``fqdn`` of ``record_type`` that ``match`` accepts.
+
+        Cloudflare keeps one API record per RR, so a write that replaces a set
+        of RRs has to see all of them, not just the first.
+        """
+        response = await self._request(
+            "GET",
+            f"/zones/{zone_id}/dns_records",
+            params={"name": fqdn, "type": record_type},
+        )
+        response.raise_for_status()
+        return [r["id"] for r in response.json().get("result", []) if match(r)]
+
+    async def _replace_records(
+        self,
+        zone_id: str,
+        fqdn: str,
+        record_type: str,
+        request_data: dict[str, Any],
+        replaced_ids: list[str],
+    ) -> str:
+        """Write ``request_data`` over the first replaced record, then delete the rest.
+
+        The write goes first so the name is never left without the record. A
+        replaced record that is already gone (HTTP 404) counts as deleted.
+        """
+        result = await self._write_record(
+            zone_id, fqdn, record_type, request_data, replaced_ids[0] if replaced_ids else None
+        )
+        for record_id in replaced_ids[1:]:
+            response = await self._request("DELETE", f"/zones/{zone_id}/dns_records/{record_id}")
+            if response.status_code == 404:
+                continue
+            response.raise_for_status()
+            if not response.json().get("success"):
+                raise ValueError(
+                    f"Cloudflare API error deleting replaced {record_type} record "
+                    f"{record_id} at {fqdn}: {response.json().get('errors')}"
+                )
+        return result
 
     def _format_svcb_data(
         self,
@@ -542,8 +597,22 @@ class CloudflareBackend(DNSBackend):
             ttl=ttl,
         )
 
-        # Check if record exists (for update)
-        existing_id = await self._get_record_id(zone_id, fqdn, "SVCB")
+        # Replace every RR the write owns (the same agent protocol, or the
+        # whole RRset for an AliasMode write per RFC 9460 §2.4.2) and keep the
+        # rest. Cloudflare keeps one API record per RR, and the first record
+        # at the name may belong to another protocol or publisher (draft-02
+        # §3.1.1, issue #246).
+        def _same_protocol(record: dict[str, Any]) -> bool:
+            data = record.get("data")
+            if isinstance(data, dict):
+                text = (
+                    f"{data.get('priority', '')} {data.get('target', '.')} {data.get('value', '')}"
+                )
+            else:
+                text = str(record.get("content") or "")
+            return svcb_text_is_replaced(text, priority, params)
+
+        replaced_ids = await self._get_record_ids(zone_id, fqdn, "SVCB", match=_same_protocol)
 
         # Prepare request data
         svcb_data = self._format_svcb_data(priority, target, params)
@@ -554,7 +623,7 @@ class CloudflareBackend(DNSBackend):
             "ttl": ttl,
         }
 
-        return await self._write_record(zone_id, fqdn, "SVCB", request_data, existing_id)
+        return await self._replace_records(zone_id, fqdn, "SVCB", request_data, replaced_ids)
 
     async def create_txt_record(
         self,
