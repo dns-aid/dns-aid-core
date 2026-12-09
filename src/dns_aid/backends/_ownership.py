@@ -15,6 +15,18 @@ these predicates to delete only the RRs DNS-AID owns for the record being
 written, and keep everything else. The functions are pure and work on the
 presentation forms every backend already has (a params dict for the record
 being written, the rdata text for the existing RRs) so each backend can apply them to its own API shape.
+
+Known limitations:
+
+- Applied by the ddns, route53, cloudflare and mock backends only. The
+  cloud_dns, ns1, akamai_edgedns and infoblox backends still replace the
+  whole RRset (issue #246 tracks them).
+- Every backend reads the RRset and then writes it, with no precondition
+  between the two. Two publishes for different protocols at the same owner
+  that run at the same time can still lose one of the records (Route 53
+  UPSERT has no precondition; the DDNS update carries no prerequisite).
+- Unpublish (``delete_record``) still removes the whole RRset, including
+  RRs other publishers placed at the owner.
 """
 
 from __future__ import annotations

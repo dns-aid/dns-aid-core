@@ -13,6 +13,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import dns.message
+import dns.name
 import dns.rcode
 import dns.rdataclass
 import dns.rdatatype
@@ -228,6 +229,27 @@ class TestDDNSSvcbSiblings:
             )
         assert tcp.call_count == 1  # no UPDATE sent
 
+    @pytest.mark.asyncio
+    async def test_rrset_read_is_tsig_signed_with_the_update_key(self, backend):
+        # A hidden primary with ``allow-query { key ...; }`` refuses unsigned reads.
+        sent: list[dns.message.Message] = []
+
+        def fake_tcp(msg, *args, **kwargs):
+            sent.append(msg)
+            return _svcb_response("agent.example.com", A2A_RR) if len(sent) == 1 else _noerror()
+
+        with patch("dns.query.tcp", side_effect=fake_tcp):
+            await backend.create_svcb_record(
+                zone="example.com",
+                name="agent",
+                priority=1,
+                target="agent.example.com",
+                params={"alpn": "mcp"},
+            )
+        read = sent[0]
+        assert read.keyname == dns.name.from_text("k")
+        assert read.keyalgorithm == dns.name.from_text("hmac-sha256")
+
 
 class TestRoute53SvcbSiblings:
     @pytest.mark.asyncio
@@ -329,6 +351,7 @@ class TestCloudflareSvcbSiblings:
         ok.json.return_value = {"success": True, "result": {"id": "new"}}
         client.post = AsyncMock(return_value=ok)
         client.put = AsyncMock(return_value=ok)
+        client.delete = AsyncMock(return_value=ok)
         return client
 
     @pytest.mark.asyncio
@@ -378,6 +401,86 @@ class TestCloudflareSvcbSiblings:
             )
         client.post.assert_not_called()
         assert client.put.call_args.args[0].endswith("/dns_records/mcp-rec")
+        client.delete.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_duplicate_own_records_are_all_replaced(self):
+        backend = CloudflareBackend(api_token="t", zone_id="Z1")
+        client = self._client(
+            [
+                {
+                    "id": "mcp-1",
+                    "data": {"priority": 1, "target": "agent.example.com.", "value": 'alpn="mcp"'},
+                },
+                {
+                    "id": "a2a-rec",
+                    "data": {"priority": 1, "target": "agent.example.com.", "value": 'alpn="a2a"'},
+                },
+                {
+                    "id": "mcp-2",
+                    "data": {"priority": 2, "target": "old.example.com.", "value": 'alpn="mcp"'},
+                },
+            ]
+        )
+        with patch.object(backend, "_get_client", return_value=client):
+            await backend.create_svcb_record(
+                zone="example.com",
+                name="agent",
+                priority=1,
+                target="agent.example.com",
+                params={"alpn": "mcp", "port": "443"},
+            )
+        assert client.put.call_args.args[0].endswith("/dns_records/mcp-1")
+        deleted = [c.args[0] for c in client.delete.call_args_list]
+        assert deleted == ["/zones/Z1/dns_records/mcp-2"]
+
+    @pytest.mark.asyncio
+    async def test_alias_mode_write_replaces_every_record(self):
+        # RFC 9460 §2.4.2: an AliasMode record is alone in its RRset.
+        backend = CloudflareBackend(api_token="t", zone_id="Z1")
+        client = self._client(
+            [
+                {
+                    "id": "a2a-rec",
+                    "data": {"priority": 1, "target": "agent.example.com.", "value": 'alpn="a2a"'},
+                },
+                {
+                    "id": "mcp-rec",
+                    "data": {"priority": 1, "target": "agent.example.com.", "value": 'alpn="mcp"'},
+                },
+            ]
+        )
+        with patch.object(backend, "_get_client", return_value=client):
+            await backend.create_svcb_record(
+                zone="example.com",
+                name="agent._agents",
+                priority=0,
+                target="agent.example.com.",
+                params={},
+            )
+        assert client.put.call_args.args[0].endswith("/dns_records/a2a-rec")
+        deleted = [c.args[0] for c in client.delete.call_args_list]
+        assert deleted == ["/zones/Z1/dns_records/mcp-rec"]
+
+    @pytest.mark.asyncio
+    async def test_replaced_record_already_gone_is_not_an_error(self):
+        backend = CloudflareBackend(api_token="t", zone_id="Z1")
+        client = self._client(
+            [
+                {"id": "a", "data": {"priority": 1, "target": "x.", "value": 'alpn="mcp"'}},
+                {"id": "b", "data": {"priority": 1, "target": "y.", "value": 'alpn="mcp"'}},
+            ]
+        )
+        client.delete = AsyncMock(return_value=MagicMock(status_code=404))
+        with patch.object(backend, "_get_client", return_value=client):
+            await backend.create_svcb_record(
+                zone="example.com",
+                name="agent",
+                priority=1,
+                target="agent.example.com",
+                params={"alpn": "mcp"},
+            )
+        client.delete.assert_called_once()
 
 
 class TestMockSvcbSiblings:

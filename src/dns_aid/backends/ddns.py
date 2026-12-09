@@ -212,6 +212,10 @@ class DDNSBackend(DNSBackend):
         current RRset we cannot tell our RRs from other publishers' RRs.
         """
         query = dns.message.make_query(fqdn, rdtype)
+        # Sign the read with the update key: a hidden primary that only
+        # answers the update key (BIND ``allow-query { key ...; }``) would
+        # otherwise REFUSE it, and a failed read aborts the publish.
+        query.use_tsig(self._keyring, keyname=self.key_name, algorithm=self._algorithm)
         try:
             response = dns.query.tcp(query, self.server, port=self.port, timeout=self.timeout)
         except Exception as e:
