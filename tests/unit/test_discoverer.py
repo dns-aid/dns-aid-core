@@ -3,7 +3,7 @@
 
 """Tests for DNS-AID discoverer module."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import dns.resolver
 import pytest
@@ -588,7 +588,13 @@ class TestDiscoverViaHttpIndex:
             ) as mock_query,
         ):
             await _discover_via_http_index("example.com")
-            mock_query.assert_called_once_with("example.com", "booking", Protocol.MCP)
+            mock_query.assert_called_once_with(
+                "example.com",
+                "booking",
+                Protocol.MCP,
+                strict_protocol=False,
+                protocol_evidence=ANY,
+            )
 
     @pytest.mark.asyncio
     async def test_protocol_extracted_from_fqdn_not_http_field(self):
@@ -615,7 +621,13 @@ class TestDiscoverViaHttpIndex:
         ):
             await _discover_via_http_index("example.com")
             # Should use a2a from FQDN, not mcp from protocols field
-            mock_query.assert_called_once_with("example.com", "chat", Protocol.A2A)
+            mock_query.assert_called_once_with(
+                "example.com",
+                "chat",
+                Protocol.A2A,
+                strict_protocol=False,
+                protocol_evidence=ANY,
+            )
 
 
 class TestParseSvcbCustomParams:

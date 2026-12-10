@@ -19,6 +19,7 @@ import os
 import shlex
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -661,6 +662,14 @@ def _rrset_owner(answers: object, queried: str) -> str:
     return str(canonical).rstrip(".") or queried.rstrip(".")
 
 
+@dataclass
+class _DNSProtocolEvidence:
+    """Protocol evidence from the same DNS lookup that built one agent record."""
+
+    protocol_mismatch: bool = False
+    explicit_protocol: Protocol | None = None
+
+
 async def _query_single_agent(
     domain: str,
     name: str,
@@ -668,6 +677,7 @@ async def _query_single_agent(
     *,
     allow_legacy: bool | None = None,
     strict_protocol: bool = False,
+    protocol_evidence: _DNSProtocolEvidence | None = None,
 ) -> AgentRecord | None:
     """Query DNS for one agent record at ``{name}.{domain}``.
 
@@ -682,6 +692,8 @@ async def _query_single_agent(
     to get every protocol at the owner.
 
     See :func:`_query_owner_agents` for the legacy -01 fallback.
+    ``protocol_evidence`` receives the selected record's explicit protocol
+    and distinguishes a strict mismatch from an absent DNS answer.
     """
     records = await _query_owner_agents(
         domain,
@@ -690,6 +702,7 @@ async def _query_single_agent(
         allow_legacy=allow_legacy,
         all_protocols=False,
         strict_protocol=strict_protocol,
+        protocol_evidence=protocol_evidence,
     )
     return records[0] if records else None
 
@@ -702,6 +715,7 @@ async def _query_owner_agents(
     allow_legacy: bool | None = None,
     all_protocols: bool = True,
     strict_protocol: bool = False,
+    protocol_evidence: _DNSProtocolEvidence | None = None,
 ) -> list[AgentRecord]:
     """Query DNS for the agent records at ``{name}.{domain}``.
 
@@ -781,6 +795,8 @@ async def _query_owner_agents(
             all_protocols=all_protocols,
             strict_protocol=strict_protocol,
         )
+        if protocol_evidence is not None:
+            protocol_evidence.protocol_mismatch = not selected
         records: list[AgentRecord] = []
         for owner, rdata in selected:
             record = await _agent_record_from_rdata(
@@ -794,6 +810,8 @@ async def _query_owner_agents(
             )
             if record is not None:
                 records.append(record)
+                if protocol_evidence is not None and not all_protocols:
+                    protocol_evidence.explicit_protocol = _rdata_protocol(rdata)
         return records
     except Exception as e:
         logger.debug("Failed to query agent", fqdn=fqdn, error=str(e))
@@ -1721,12 +1739,13 @@ async def _process_http_agent(
             if declared_protocol not in declared:
                 declared.append(declared_protocol)
         if declared:
-            # Probe with the filter when the index declares it, else with the
-            # first declared protocol, so a record that names no protocol is
-            # labelled as the index says rather than as the caller asked.
-            probe = protocol if protocol in declared else declared[0]
+            # A caller's filter selects the DNS record even when the index
+            # omits it. In that case DNS must name the protocol itself: an
+            # unnamed record must not be relabelled against the declaration.
+            probe = protocol if protocol is not None else declared[0]
             candidate_protocols = [probe]
             http_only_protocol = probe if protocol is None or protocol in declared else None
+            require_dns_signal = protocol is not None and protocol not in declared
         else:
             # Nothing we support is declared. DNS may still name a protocol we
             # model, so ask it, but keep the result only if the record itself
@@ -1745,23 +1764,27 @@ async def _process_http_agent(
     agent_protocol = candidate_protocols[0]
     agent = None
     for proto in candidate_protocols:
-        agent = await _query_single_agent(domain, dns_agent_name, proto)
+        evidence = _DNSProtocolEvidence()
+        agent = await _query_single_agent(
+            domain,
+            dns_agent_name,
+            proto,
+            strict_protocol=protocol is not None,
+            protocol_evidence=evidence,
+        )
         if agent:
+            if require_dns_signal and evidence.explicit_protocol is None:
+                logger.debug(
+                    "HTTP index entry requires an explicit DNS protocol",
+                    agent=http_agent.name,
+                    declared=http_agent.protocols,
+                )
+                return None
             agent_protocol = proto
             break
-
-    if agent and require_dns_signal and agent.protocol == agent_protocol:
-        # The result carries the probe's protocol. Probe with another one: a
-        # record that names its own protocol answers the same both times, a
-        # record that names none just echoes the probe.
-        other = Protocol.A2A if agent_protocol != Protocol.A2A else Protocol.MCP
-        recheck = await _query_single_agent(domain, dns_agent_name, other)
-        if recheck is None or recheck.protocol != agent.protocol:
-            logger.debug(
-                "HTTP index entry declares no supported protocol and DNS names none",
-                agent=http_agent.name,
-                declared=http_agent.protocols,
-            )
+        if evidence.protocol_mismatch:
+            # DNS answered, but no record matched the requested protocol. Do
+            # not turn a strict mismatch into an HTTP-only matching agent.
             return None
 
     if agent:

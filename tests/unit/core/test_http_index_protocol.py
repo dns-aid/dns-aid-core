@@ -4,6 +4,7 @@
 """HTTP index protocol selection with real DNS parsing and no network (#277)."""
 
 import dns.asyncresolver
+import dns.exception
 import dns.message
 import dns.rdatatype
 import dns.resolver
@@ -40,16 +41,25 @@ def index_network(monkeypatch):
         name = str(qname).rstrip(".").lower()
         kind = rdtype.upper() if isinstance(rdtype, str) else dns.rdatatype.to_text(rdtype)
         state["dns_queries"].append((name, kind))
-        if name == "_index._agents.example.com" and kind == "TXT":
-            text = '"agents=public-api:https"'
+        if (name, kind) in state.get("rrsets", {}):
+            texts = state["rrsets"][(name, kind)]
+        elif name == "_index._agents.example.com" and kind == "TXT":
+            texts = ['"agents=public-api:https"']
         elif state["dns_present"] and name == "public-api.example.com" and kind == state["rrtype"]:
-            text = "1 example.com. " + state["params"]
+            responses = state.get("service_responses")
+            if responses is None:
+                texts = ["1 example.com. " + state["params"]]
+            else:
+                attempt = state["dns_queries"].count((name, kind)) - 1
+                texts = responses[min(attempt, len(responses) - 1)]
+                if isinstance(texts, Exception):
+                    raise texts
         else:
             raise dns.resolver.NoAnswer()
         query = dns.message.make_query(name + ".", kind)
         response = dns.message.make_response(query)
-        response.answer.append(dns.rrset.from_text(name + ".", 300, "IN", kind, text))
-        response = dns.message.from_wire(response.to_wire())
+        response.answer.append(dns.rrset.from_text(name + ".", 300, "IN", kind, *texts))
+        response = dns.message.from_wire(response.to_wire(want_shuffle=False))
         return dns.resolver.Answer(
             query.question[0].name, dns.rdatatype.from_text(kind), 1, response
         )
@@ -309,3 +319,224 @@ async def test_unsupported_declaration_without_dns_builds_no_http_only_record(in
     index_network["dns_present"] = False
     result = await discover("example.com", use_http_index=True, enrich_endpoints=False)
     assert result.agents == []
+
+
+@pytest.mark.parametrize("rrtype", ["SVCB", "HTTPS"])
+@pytest.mark.parametrize("reverse", [False, True], ids=["mcp-first", "a2a-first"])
+@pytest.mark.parametrize("priorities", [(1, 2), (2, 1), (1, 1)])
+@pytest.mark.parametrize("signal", ["alpn", "bap"])
+@pytest.mark.parametrize(
+    ("protocols", "caller", "expected"),
+    [
+        (["https"], "a2a", "a2a"),
+        (["mcp"], "a2a", "a2a"),
+        (["openapi"], None, "mcp"),
+        (["openapi"], "a2a", "a2a"),
+        (["a2a"], None, "a2a"),
+    ],
+    ids=["https-filter-a2a", "mcp-filter-a2a", "openapi", "openapi-filter-a2a", "a2a"],
+)
+async def test_review_multiprotocol_owner(
+    index_network, rrtype, reverse, priorities, signal, protocols, caller, expected
+):
+    """The five review cases must select one matching DNS record in one probe."""
+    index_network["rrtype"] = rrtype
+    index_network["entry"]["capability"]["protocols"] = protocols
+    index_network["entry"]["location"].pop("endpoint")
+    # BAP takes precedence even over a conflicting recognized ALPN token.
+    mcp = 'alpn="mcp"' if signal == "alpn" else 'key65402="mcp=1.0" alpn="a2a"'
+    a2a = 'alpn="a2a"' if signal == "alpn" else 'key65402="a2a=1.0" alpn="mcp"'
+    records = [
+        f"{priorities[0]} mcp.example.com. {mcp} port=8443",
+        f"{priorities[1]} a2a.example.com. {a2a} port=9443",
+    ]
+    index_network["service_responses"] = [records[::-1] if reverse else records]
+
+    result = await discover(
+        "example.com", protocol=caller, use_http_index=True, enrich_endpoints=False
+    )
+
+    assert [agent.protocol.value for agent in result.agents] == [expected], index_network[
+        "dns_queries"
+    ]
+    agent = result.agents[0]
+    port = 8443 if expected == "mcp" else 9443
+    assert agent.target_host == f"{expected}.example.com"
+    assert agent.port == port
+    assert agent.endpoint_url == f"https://{expected}.example.com:{port}"
+    assert agent.endpoint_source == "dns_svcb"
+    assert agent.capabilities == CAPABILITIES
+    assert agent.capability_source == "http_index"
+    assert index_network["dns_queries"].count(("public-api.example.com", "SVCB")) == 1
+    assert index_network["dns_queries"].count(("public-api.example.com", "HTTPS")) == (
+        rrtype == "HTTPS"
+    )
+
+
+@pytest.mark.parametrize("rrtype", ["SVCB", "HTTPS"])
+@pytest.mark.parametrize("later", ["other-protocol", "no-signal", "timeout"])
+async def test_explicit_dns_protocol_needs_no_recheck(index_network, rrtype, later):
+    """Keep the first record's protocol and endpoint even if a recheck would differ."""
+    index_network["rrtype"] = rrtype
+    index_network["entry"]["capability"]["protocols"] = ["openapi"]
+    index_network["entry"]["location"].pop("endpoint")
+    second = {
+        "other-protocol": ['1 a2a.example.com. alpn="a2a" port=9443'],
+        "no-signal": ["1 unrelated.example.com. port=9443"],
+        "timeout": dns.exception.Timeout(),
+    }[later]
+    index_network["service_responses"] = [
+        ['1 mcp.example.com. alpn="mcp" port=8443'],
+        second,
+    ]
+
+    result = await discover("example.com", use_http_index=True, enrich_endpoints=False)
+
+    assert [agent.protocol.value for agent in result.agents] == ["mcp"], index_network[
+        "dns_queries"
+    ]
+    agent = result.agents[0]
+    assert agent.target_host == "mcp.example.com"
+    assert agent.endpoint_url == "https://mcp.example.com:8443"
+    assert agent.endpoint_source == "dns_svcb"
+    assert index_network["dns_queries"].count(("public-api.example.com", "SVCB")) == 1
+    assert index_network["dns_queries"].count(("public-api.example.com", "HTTPS")) == (
+        rrtype == "HTTPS"
+    )
+
+
+@pytest.mark.parametrize("rrtype", ["SVCB", "HTTPS"])
+async def test_other_record_cannot_supply_missing_protocol_signal(index_network, rrtype):
+    """A later MCP record cannot validate the first record's invented protocol."""
+    index_network["rrtype"] = rrtype
+    index_network["entry"]["capability"]["protocols"] = ["openapi"]
+    index_network["entry"]["location"].pop("endpoint")
+    index_network["service_responses"] = [
+        ["1 unnamed.example.com. port=9443"],
+        ['1 mcp.example.com. alpn="mcp" port=8443'],
+    ]
+
+    result = await discover("example.com", use_http_index=True, enrich_endpoints=False)
+
+    assert result.agents == [], index_network["dns_queries"]
+    assert index_network["dns_queries"].count(("public-api.example.com", "SVCB")) == 1
+    assert index_network["dns_queries"].count(("public-api.example.com", "HTTPS")) == (
+        rrtype == "HTTPS"
+    )
+
+
+@pytest.mark.parametrize("rrtype", ["SVCB", "HTTPS"])
+@pytest.mark.parametrize("caller", ["https", "mcp", "a2a"])
+@pytest.mark.parametrize("declared", [True, False])
+async def test_strict_dns_mismatch_is_not_http_only_fallback(
+    index_network, rrtype, caller, declared
+):
+    index_network["rrtype"] = rrtype
+    index_network["entry"]["capability"]["protocols"] = [caller] if declared else ["openapi"]
+    other = "mcp" if caller != "mcp" else "a2a"
+    index_network["params"] = f'alpn="{other}"'
+
+    result = await discover(
+        "example.com", protocol=caller, use_http_index=True, enrich_endpoints=False
+    )
+
+    assert result.agents == []
+    assert index_network["dns_queries"].count(("public-api.example.com", "SVCB")) == 1
+    assert index_network["dns_queries"].count(("public-api.example.com", "HTTPS")) == (
+        rrtype == "HTTPS"
+    )
+
+
+@pytest.mark.parametrize("rrtype", ["SVCB", "HTTPS"])
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_filtered_owner_uses_lowest_priority_of_matching_protocol(
+    index_network, rrtype, reverse
+):
+    index_network["rrtype"] = rrtype
+    index_network["entry"]["capability"]["protocols"] = ["https"]
+    index_network["entry"]["location"].pop("endpoint")
+    records = [
+        '9 slow.example.com. alpn="mcp" port=9443',
+        '2 fast.example.com. alpn="mcp" port=8443',
+        '1 a2a.example.com. alpn="a2a" port=443',
+    ]
+    index_network["service_responses"] = [records[::-1] if reverse else records]
+
+    result = await discover(
+        "example.com", protocol="mcp", use_http_index=True, enrich_endpoints=False
+    )
+
+    assert [a.protocol.value for a in result.agents] == ["mcp"]
+    assert result.agents[0].endpoint_url == "https://fast.example.com:8443"
+    assert index_network["dns_queries"].count(("public-api.example.com", "SVCB")) == 1
+    assert index_network["dns_queries"].count(("public-api.example.com", "HTTPS")) == (
+        rrtype == "HTTPS"
+    )
+
+
+@pytest.mark.parametrize("rrtype", ["SVCB", "HTTPS"])
+@pytest.mark.parametrize(
+    ("protocols", "caller", "params", "expected"),
+    [
+        (["https"], "a2a", 'alpn="a2a"', ["a2a"]),
+        (["openapi"], None, 'key65402="mcp=1.0" alpn="h2"', ["mcp"]),
+        (["openapi"], None, "", []),
+        (["https"], "https", 'alpn="mcp"', []),
+    ],
+)
+async def test_alias_uses_selected_target_protocol_evidence(
+    index_network, rrtype, protocols, caller, params, expected
+):
+    index_network["entry"]["capability"]["protocols"] = protocols
+    index_network["entry"]["location"].pop("endpoint")
+    index_network["dns_present"] = False
+    index_network["rrsets"] = {
+        ("public-api.example.com", rrtype): ["0 delegate.example.com."],
+        ("delegate.example.com", "SVCB"): [f"1 resolved.example.com. port=8443 {params}"],
+    }
+
+    result = await discover(
+        "example.com", protocol=caller, use_http_index=True, enrich_endpoints=False
+    )
+
+    assert [a.protocol.value for a in result.agents] == expected
+    if result.agents:
+        assert result.agents[0].endpoint_url == "https://resolved.example.com:8443"
+        assert result.agents[0].endpoint_source == "dns_svcb"
+    assert index_network["dns_queries"].count(("delegate.example.com", "SVCB")) == 1
+    assert index_network["dns_queries"].count(("public-api.example.com", "SVCB")) == 1
+    assert index_network["dns_queries"].count(("public-api.example.com", "HTTPS")) == (
+        rrtype == "HTTPS"
+    )
+
+
+@pytest.mark.parametrize("rrtype", ["SVCB", "HTTPS"])
+@pytest.mark.parametrize(
+    "fqdn",
+    [
+        "public-api.example.com",
+        "public-api._agents.example.com",
+        "_public-api._a2a._agents.example.com",
+    ],
+)
+@pytest.mark.parametrize("params", ['alpn="a2a"', 'key65402="a2a=1.0" alpn="h2"'])
+async def test_filtered_legacy_lookup_keeps_dns_evidence(
+    index_network, monkeypatch, rrtype, fqdn, params
+):
+    monkeypatch.setenv("DNS_AID_LEGACY_01_FALLBACK", "1")
+    index_network["entry"]["location"]["fqdn"] = fqdn
+    index_network["entry"]["location"].pop("endpoint")
+    index_network["entry"]["capability"]["protocols"] = ["https"]
+    index_network["dns_present"] = False
+    legacy = "_public-api._a2a._agents.example.com"
+    index_network["rrsets"] = {(legacy, rrtype): [f"1 a2a.example.com. {params}"]}
+
+    result = await discover(
+        "example.com", protocol="a2a", use_http_index=True, enrich_endpoints=False
+    )
+
+    assert [a.protocol.value for a in result.agents] == ["a2a"]
+    assert result.agents[0].legacy_resolved is True
+    assert result.agents[0].endpoint_url == "https://a2a.example.com:443"
+    assert index_network["dns_queries"].count((legacy, "SVCB")) == 1
+    assert index_network["dns_queries"].count((legacy, "HTTPS")) == (rrtype == "HTTPS")
