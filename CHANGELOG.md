@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`SDKConfig.verify_freshness_seconds`** (env `DNS_AID_VERIFY_FRESHNESS_SECONDS`,
+  default 0 = off). `invoke()` re-resolves an agent discovered longer ago than
+  this and refuses the call (`error_type="stale_record"`) if its target, port
+  or `cap-sha256` changed, or if DNSSEC or DANE verification it originally
+  passed no longer holds. `SDKConfig.require_dnssec` (env
+  `DNS_AID_REQUIRE_DNSSEC`) also requires DNSSEC on that re-resolution.
+  `AgentRecord.discovered_at` is set by `discover()` and `discover_at_fqdn()`.
+  From #132 by @nicknacnic.
 - **`--resolver` / `nameservers=` to choose the recursive resolver for `discover` and
   `verify`.** Lookups used `/etc/resolv.conf`, so the reported AD bit was whatever the
   host's resolver said. `dns-aid discover` and `dns-aid verify` take `--resolver`
@@ -126,6 +134,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `catalog_pointer.well_known_malformed` warning instead of fetching the
   default filename. On agent records an invalid `well-known` no longer drops
   the whole agent; the record is kept and only its descriptor fetch skipped.
+
+
+### Fixed
+
+- **SVCB records with unsupported `mandatory` keys are now skipped**
+  (RFC 9460 §8), so a publisher can fail closed, e.g. by making `cap-sha256`
+  mandatory. Only that record is skipped; others in the RRset are still used.
+  A record making `ech` or `dohpath` mandatory is now skipped, since neither
+  is implemented. From #132 by @nicknacnic.
 
 ## [0.28.1] - 2026-08-09
 
