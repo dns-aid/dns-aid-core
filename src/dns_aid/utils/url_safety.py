@@ -303,8 +303,14 @@ async def safe_fetch_bytes(
 
     Returns the raw bytes on success, *None* on HTTP errors (non-200).
 
+    With *follow_redirects*, every redirect hop is put through
+    :func:`validate_fetch_url_async` before it is sent. The caller vets only
+    the first URL, so without this a public host could 302 the fetch to a
+    private or metadata address (or to plain http).
+
     Raises:
         ResponseTooLargeError: If the response exceeds *max_bytes*.
+        UnsafeURLError: If a redirect hop fails SSRF validation.
     """
     import httpx
 
@@ -338,6 +344,18 @@ async def safe_fetch_bytes(
                 request_url = urlunparse(parsed._replace(netloc=netloc))
                 extensions["sni_hostname"] = parsed.hostname
                 per_attempt["headers"] = {"Host": parsed.netloc}
+        if follow_redirects:
+            sent = 0
+
+            async def _vet_redirect(request: httpx.Request) -> None:
+                # The first request is the URL the caller already vetted;
+                # each later one is a redirect hop and is checked here.
+                nonlocal sent
+                sent += 1
+                if sent > 1:
+                    await validate_fetch_url_async(str(request.url))
+
+            per_attempt["event_hooks"] = {"request": [_vet_redirect]}
 
         async with (
             httpx.AsyncClient(**per_attempt) as client,

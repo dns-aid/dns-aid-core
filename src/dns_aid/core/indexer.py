@@ -25,6 +25,7 @@ import structlog
 
 from dns_aid.backends.base import DNSBackend
 from dns_aid.core.models import SVCB_SERVICE_MODE
+from dns_aid.core.resolver import make_resolver
 from dns_aid.utils.validation import validate_no_underscore_in_target
 
 logger = structlog.get_logger(__name__)
@@ -178,7 +179,7 @@ async def read_index_via_dns(domain: str) -> list[IndexEntry]:
     logger.debug("Reading index via DNS", fqdn=fqdn)
 
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
         answers = await resolver.resolve(fqdn, "TXT")
 
         for rdata in answers:
@@ -363,6 +364,48 @@ async def delete_index(
         return False
 
 
+def _svcb_protocol_tokens(record: dict) -> tuple[str | None, str | None]:
+    """Raw ``(bap, alpn)`` values of a primary SVCB record, either may be None.
+
+    Real backends return SVCB rdata as presentation-format strings in
+    ``record["values"]`` (``"1 target. alpn=mcp key65402=mcp=1.0 ..."``);
+    only ``MockBackend`` additionally supplies a ``data.params`` dict, kept
+    here as a fallback. ``bap`` may appear as ``bap`` or ``key65402`` and is
+    parsed with the discoverer's SVCB parser; ``alpn`` is not a DNS-AID key
+    so it is read separately.
+    """
+    import shlex
+
+    from dns_aid.core.discoverer import _parse_svcb_custom_params
+
+    values = record.get("values") or []
+    if values and isinstance(values[0], str):
+        text = values[0]
+        bap = _parse_svcb_custom_params(text).get("bap") or None
+        alpn = None
+        try:
+            parts = shlex.split(text)
+        except ValueError:
+            parts = []
+        for part in parts:
+            key, sep, value = part.partition("=")
+            if sep and key.strip().lower() == "alpn" and value:
+                alpn = value
+                break
+        if bap or alpn:
+            return bap, alpn
+
+    from dns_aid.core.models import DNS_AID_KEY_MAP
+
+    params = (record.get("data") or {}).get("params") or {}
+    bap = params.get("bap") or params.get(DNS_AID_KEY_MAP["bap"])
+    alpn = params.get("alpn")
+    return (
+        bap if isinstance(bap, str) and bap else None,
+        alpn if isinstance(alpn, str) and alpn else None,
+    )
+
+
 async def sync_index(
     domain: str,
     backend: DNSBackend,
@@ -420,17 +463,29 @@ async def sync_index(
         primary = primary_records.get(name)
         if not primary:
             return UNKNOWN_PROTOCOL
-        params = primary.get("data", {}).get("params", {}) or {}
+        from dns_aid.core.models import Protocol
+
+        bap, alpn = _svcb_protocol_tokens(primary)
+
         # SVCB params from list_records may carry stray quoting.
-        raw = params.get("bap") or params.get("alpn")
-        if not raw:
-            return UNKNOWN_PROTOCOL
-        cleaned = raw.strip('"') if isinstance(raw, str) else raw
-        normalized = normalize_bap(cleaned)
-        if normalized is None:
-            return UNKNOWN_PROTOCOL
-        proto_token, _version = split_bap_token(normalized)
-        return proto_token or UNKNOWN_PROTOCOL
+        def _clean(value: str | None) -> str:
+            return value.strip().strip('"') if value else ""
+
+        # Same order as the discoverer's _reconcile_protocol: the bap token,
+        # then each alpn id, first one that names a protocol we model. A bap
+        # token that is not a protocol (e.g. ``webmcp``) must not become the
+        # index entry's protocol: the discoverer cannot parse ``site:webmcp``
+        # and drops the entry, losing an agent whose alpn is a real protocol.
+        normalized = normalize_bap(_clean(bap)) if _clean(bap) else None
+        bap_token = split_bap_token(normalized)[0] if normalized else None
+        alpn_ids = [a.strip().lower() for a in _clean(alpn).split(",") if a.strip()]
+        candidates = [c for c in (bap_token, *alpn_ids) if c]
+        modeled = {p.value for p in Protocol}
+        for candidate in candidates:
+            if candidate.lower() in modeled:
+                return candidate.lower()
+        # Nothing modeled: keep the record's own first token, as before.
+        return candidates[0] if candidates else UNKNOWN_PROTOCOL
 
     try:
         # Two enumerations, one per record type. The SVCB pass builds

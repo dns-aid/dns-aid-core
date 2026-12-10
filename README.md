@@ -113,6 +113,14 @@ result = await dns_aid.discover(
 # Verify an agent's DNS records
 result = await dns_aid.verify("my-agent.example.com")
 print(f"Security Score: {result.security_score}/100")
+# cap-sha256 checked against the descriptor actually served: match | mismatch | unverified | absent.
+# A mismatch (discovery refuses the record) withholds the SVCB points and rates "Poor".
+print(result.cap_sha256_status, result.cap_sha256_note)
+
+# Query a chosen recursive resolver instead of /etc/resolv.conf (discover, discover_at_fqdn, verify).
+# Accepts an IP, IP#port, [v6]:port or an https:// DoH URL. The AD flag reported is that
+# resolver's, so pick a validating resolver you trust.
+result = await dns_aid.discover("example.com", nameservers="10.53.0.3")
 ```
 
 ### Path B: cross-domain search via an external directory (v0.19.0+)
@@ -280,8 +288,13 @@ dns-aid discover example.com --use-http-index
 # Output as JSON
 dns-aid discover example.com --json
 
-# Verify DNS records
+# Verify DNS records (reports the lowest-SvcPriority record, and fetches the descriptor
+# to check a published cap-sha256)
 dns-aid verify my-agent.example.com
+
+# Query a specific recursive resolver (IP, IP#port or https:// DoH URL; repeatable)
+dns-aid discover example.com --resolver 10.53.0.3
+dns-aid verify my-agent.example.com --resolver 10.53.0.3
 
 # List DNS-AID records in a zone
 dns-aid list example.com
