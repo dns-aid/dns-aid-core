@@ -18,11 +18,13 @@ import json
 import os
 import shlex
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 
 import dns.asyncresolver
+import dns.name
 import dns.rdatatype
 import dns.resolver
 import structlog
@@ -48,6 +50,7 @@ from dns_aid.core.models import (
     Protocol,
     TrustManifest,
 )
+from dns_aid.core.resolver import make_resolver, scoped_nameservers
 
 logger = structlog.get_logger(__name__)
 
@@ -88,7 +91,9 @@ async def _execute_discovery(
                 trust_dnssec_pointers=trust_dnssec_pointers,
             )
         elif name and protocol:
-            agent = await _query_single_agent(domain, name, protocol, allow_legacy=allow_legacy)
+            agent = await _query_single_agent(
+                domain, name, protocol, allow_legacy=allow_legacy, strict_protocol=True
+            )
             return [agent] if agent else []
         else:
             return await _discover_agents_in_zone(domain, protocol, allow_legacy=allow_legacy)
@@ -366,6 +371,7 @@ def _drop_unverified_off_domain(agents: list[AgentRecord], domain: str) -> list[
     return kept
 
 
+@scoped_nameservers
 async def discover(
     domain: str,
     protocol: str | Protocol | None = None,
@@ -395,6 +401,7 @@ async def discover(
     require_signed_params: bool = False,
     require_signature_algorithm: list[str] | None = None,
     allow_legacy: bool | None = None,
+    nameservers: str | Sequence[str] | None = None,
 ) -> DiscoveryResult:
     """
     Discover AI agents at a domain using DNS-AID protocol.
@@ -448,13 +455,23 @@ async def discover(
             ``verify_signatures``.
         require_signature_algorithm: Restrict ``require_signed`` to records whose verified
             algorithm appears in this allow-list. Requires ``require_signed=True``.
+        nameservers: Recursive resolver(s) for every DNS lookup this call makes,
+            instead of the system resolver (``/etc/resolv.conf``). An IP address,
+            ``IP#port``, an ``https://`` DoH URL, or a list of them. The DNSSEC
+            verdicts reported are that resolver's AD bit, so point this at a
+            validating resolver you trust. See :mod:`dns_aid.core.resolver`.
 
     Returns:
-        DiscoveryResult with the post-filter list of agents.
+        DiscoveryResult with the post-filter list of agents. An owner that
+        publishes several agent protocols (one SVCB record each, draft-02
+        §3.1.1) yields one AgentRecord per protocol in the zone-wide and
+        name-only paths. With both ``name`` and ``protocol`` set, only the
+        record for ``protocol`` is returned; if the owner has none, no agent.
 
     Raises:
-        ValueError: ``text_match`` is the empty string, or
-            ``require_signature_algorithm`` is set without ``require_signed=True``.
+        ValueError: ``text_match`` is the empty string,
+            ``require_signature_algorithm`` is set without ``require_signed=True``,
+            or ``nameservers`` cannot be parsed.
         DNSSECError: ``require_dnssec=True`` and the response was not authenticated.
 
     Example:
@@ -631,14 +648,69 @@ async def discover(
     return result
 
 
+def _rrset_owner(answers: object, queried: str) -> str:
+    """Owner name of the RRset in ``answers``, without the trailing dot.
+
+    RFC 9460 §2.5.2: a ServiceMode TargetName of "." means the owner of the
+    record, which after a CNAME is the CNAME's target, not the queried name.
+    dnspython reports it as ``Answer.canonical_name``; anything else (no
+    answer object, tests passing plain lists) falls back to ``queried``.
+    """
+    canonical = getattr(answers, "canonical_name", None)
+    if not isinstance(canonical, dns.name.Name):
+        return queried.rstrip(".")
+    return str(canonical).rstrip(".") or queried.rstrip(".")
+
+
 async def _query_single_agent(
     domain: str,
     name: str,
     protocol: Protocol,
     *,
     allow_legacy: bool | None = None,
+    strict_protocol: bool = False,
 ) -> AgentRecord | None:
-    """Query DNS for a specific agent's SVCB record.
+    """Query DNS for one agent record at ``{name}.{domain}``.
+
+    An owner can carry one ServiceMode SVCB record per agent protocol
+    (draft-02 §3.1.1). The record returned is the one whose protocol
+    (bap, else alpn) matches ``protocol``, else one that names no protocol
+    we model. The choice does not depend on the order the resolver returns
+    the RRset in. When nothing matches, ``strict_protocol=True`` returns
+    ``None`` (the caller asked for ``protocol``); otherwise ``protocol`` is
+    only a placeholder probe and the lowest-SvcPriority record is returned
+    with its own protocol (RFC 9460 §2.4.1). Use :func:`_query_owner_agents`
+    to get every protocol at the owner.
+
+    See :func:`_query_owner_agents` for the legacy -01 fallback.
+    """
+    records = await _query_owner_agents(
+        domain,
+        name,
+        protocol,
+        allow_legacy=allow_legacy,
+        all_protocols=False,
+        strict_protocol=strict_protocol,
+    )
+    return records[0] if records else None
+
+
+async def _query_owner_agents(
+    domain: str,
+    name: str,
+    protocol: Protocol,
+    *,
+    allow_legacy: bool | None = None,
+    all_protocols: bool = True,
+    strict_protocol: bool = False,
+) -> list[AgentRecord]:
+    """Query DNS for the agent records at ``{name}.{domain}``.
+
+    Returns one AgentRecord per agent protocol published at the owner,
+    ordered by SvcPriority (``all_protocols=True``), or only the record
+    :func:`_query_single_agent` would pick (``all_protocols=False``).
+    ``protocol`` is the probe: it shapes the legacy -01 name and labels a
+    record that carries no recognised bap/alpn.
 
     draft-02: tries the flat FQDN ({name}.{domain}) first. If that
     returns no answer AND the caller permits legacy fallback, also tries
@@ -668,7 +740,7 @@ async def _query_single_agent(
     resolved_via_legacy = False
 
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
 
         # Query SVCB record. dnspython uses type 64 for SVCB.
         # draft-02: try the flat FQDN first. On NoAnswer / NXDOMAIN
@@ -693,9 +765,9 @@ async def _query_single_agent(
             # record must not shadow it.
             txt_agent = await _try_txt_fallback(resolver, fqdn, name, domain, protocol)
             if txt_agent is not None:
-                return txt_agent
+                return [txt_agent]
             if legacy_fqdn is None:
-                return None
+                return []
             try:
                 logger.warning(
                     "Flat FQDN returned no answer; serving legacy -01 fallback",
@@ -710,167 +782,275 @@ async def _query_single_agent(
             except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
                 # Same last-resort TXT tier at the legacy owner name, only
                 # reachable when legacy fallback is active for this call.
-                return await _try_txt_fallback(
+                legacy_txt = await _try_txt_fallback(
                     resolver, legacy_fqdn, name, domain, protocol, legacy_resolved=True
                 )
+                return [legacy_txt] if legacy_txt is not None else []
 
-        for rdata in answers:
-            # AliasMode (priority 0): follow alias to canonical name
-            # Per RFC 9460 and IETF draft Section 4.4.2, AliasMode maps a
-            # friendly name to a canonical SVCB owner name.
-            if rdata.priority == 0:
-                alias_target = str(rdata.target).rstrip(".")
-                if alias_target and alias_target != ".":
-                    logger.debug(
-                        "Following SVCB AliasMode",
-                        fqdn=fqdn,
-                        alias_target=alias_target,
-                    )
-                    try:
-                        answers = await resolver.resolve(alias_target, "SVCB")
-                        # Recurse into the resolved answers (ServiceMode expected)
-                        for alias_rdata in answers:
-                            if alias_rdata.priority > 0:
-                                rdata = alias_rdata
-                                break
-                        else:
-                            return None  # No ServiceMode record found
-                    except Exception:
-                        logger.debug("AliasMode resolution failed", alias=alias_target)
-                        return None
+        service_rdatas = await _service_mode_rdatas(resolver, answers, fqdn)
+        if not service_rdatas:
+            return []
 
-            # Parse ServiceMode SVCB record
-            target = str(rdata.target).rstrip(".")
-
-            # Extract standard parameters
-            port = 443
-            ipv4_hint = None
-            ipv6_hint = None
-            alpn_values: list[str] = []
-
-            if hasattr(rdata, "params") and rdata.params:
-                # alpn (SvcParamKey 1) — draft-02 carries the agent protocol
-                # here when `bap` is absent (the default publish shape). A
-                # record may advertise several alpn ids, so collect them all
-                # and let _reconcile_protocol pick the one we model. Decode
-                # defensively: a single malformed id must not drop the record.
-                alpn_param = rdata.params.get(1)
-                if alpn_param is not None:
-                    for _id in getattr(alpn_param, "ids", None) or []:
-                        with contextlib.suppress(Exception):
-                            alpn_values.append(
-                                _id.decode() if isinstance(_id, (bytes, bytearray)) else str(_id)
-                            )
-                # Port (SvcParamKey 3)
-                port_param = rdata.params.get(3)
-                if port_param and hasattr(port_param, "port"):
-                    port = port_param.port
-                # ipv4hint (SvcParamKey 4) — per IETF draft Section 4.4.2,
-                # SHOULD be used to reduce follow-up A/AAAA queries
-                ipv4_param = rdata.params.get(4)
-                if ipv4_param:
-                    addrs = getattr(ipv4_param, "addresses", None)
-                    if addrs:
-                        ipv4_hint = str(addrs[0])
-                # ipv6hint (SvcParamKey 6)
-                ipv6_param = rdata.params.get(6)
-                if ipv6_param:
-                    addrs = getattr(ipv6_param, "addresses", None)
-                    if addrs:
-                        ipv6_hint = str(addrs[0])
-            elif hasattr(rdata, "port") and rdata.port:
-                port = rdata.port
-
-            # Extract DNS-AID custom params from SVCB presentation format.
-            # dnspython stores params as a dict keyed by SvcParamKey integers.
-            # Custom/private-use params may appear as string keys in the
-            # presentation format. We parse the text representation to extract them.
-            svcb_text = str(rdata)
-            custom_params = _parse_svcb_custom_params(svcb_text)
-
-            cap_uri = custom_params.get("cap")
-            cap_sha256 = custom_params.get("cap-sha256")
-            well_known_path = custom_params.get("well-known")
-            # draft-02 §5.1 (Bulk Agent Protocol, experimental): `bap`
-            # carries a single agent-protocol identifier per record in
-            # either bare (``mcp``) or versioned (``mcp=1.0``) form.
-            # Pre-draft-02 records may have a comma-separated list; the
-            # shared ``normalize_bap`` helper collapses that to the
-            # first non-empty token and warns so the data loss is
-            # observable. Use the same helper in the SDK and indexer
-            # so all consumers agree on the collapse semantics.
-            from dns_aid.core.bap import normalize_bap
-
-            bap = normalize_bap(custom_params.get("bap"))
-
-            # draft-02: the protocol lives in the SVCB record, not the FQDN.
-            # Stamp the record's true protocol (bap, then alpn) over the query
-            # probe so by-FQDN, zone-walk, and HTTP-index discovery all label
-            # the agent correctly — otherwise a default-published a2a/https
-            # agent (alpn, no bap) is mislabeled with the mcp probe and fails
-            # the JWS binding check (payload.alpn == agent.protocol.value).
-            protocol = _reconcile_protocol(protocol, bap, alpn_values)
-
-            policy_uri = custom_params.get("policy")
-            realm = custom_params.get("realm")
-            connect_class = custom_params.get("connect-class")
-            connect_meta = custom_params.get("connect-meta")
-            enroll_uri = custom_params.get("enroll-uri")
-            # The JWS record signature (`sig`, key65405). Parsing is
-            # unconditional and independent of DNSSEC: the value is carried on
-            # the record whether or not it will later be verified. Verification
-            # itself runs for every agent carrying a sig -- see
-            # _verify_agent_signatures for why a DNSSEC-validated record does
-            # not suppress it.
-            # Every name in DNS_AID_KEY_MAP must be extracted here; the
-            # completeness test in tests/unit/core/test_svcb_param_coverage.py
-            # fails if a key is added to the map without being wired up.
-            sig = custom_params.get("sig")
-
-            # Capability tiers (descriptor fetch, agent card, TXT); shared
-            # with the TXT fallback path. None means refuse (digest mismatch).
-            descriptor = await _resolve_descriptor(
-                fqdn, target, cap_uri, cap_sha256, well_known_path
-            )
-            if descriptor is None:
-                return None
-            capabilities = descriptor.capabilities
-            capability_source = descriptor.capability_source
-            agent_card = descriptor.agent_card
-            cap_sha256_applied = descriptor.cap_sha256_applied
-            cap_metadata = descriptor.cap_metadata
-
-            return AgentRecord(
-                name=name,
+        selected = _select_service_rdatas(
+            service_rdatas,
+            protocol,
+            all_protocols=all_protocols,
+            strict_protocol=strict_protocol,
+        )
+        records: list[AgentRecord] = []
+        for owner, rdata in selected:
+            record = await _agent_record_from_rdata(
+                rdata,
+                owner=owner,
                 domain=domain,
-                protocol=protocol,
-                target_host=target,
-                port=port,
-                ipv4_hint=ipv4_hint,
-                ipv6_hint=ipv6_hint,
-                capabilities=capabilities,
-                legacy_resolved=resolved_via_legacy,
-                cap_uri=cap_uri,
-                cap_sha256=cap_sha256,
-                cap_sha256_verified=cap_sha256_applied,
-                cap_metadata=cap_metadata,
-                well_known_path=well_known_path,
-                bap=bap,
-                policy_uri=policy_uri,
-                realm=realm,
-                connect_class=connect_class,
-                connect_meta=connect_meta,
-                enroll_uri=enroll_uri,
-                sig=sig,
-                capability_source=capability_source,
-                endpoint_source="dns_svcb",  # Endpoint resolved via DNS SVCB lookup
-                agent_card=agent_card,
+                name=name,
+                fqdn=fqdn,
+                probe=protocol,
+                resolved_via_legacy=resolved_via_legacy,
             )
-
+            if record is not None:
+                records.append(record)
+        return records
     except Exception as e:
         logger.debug("Failed to query agent", fqdn=fqdn, error=str(e))
 
-    return None
+    return []
+
+
+async def _service_mode_rdatas(resolver: Any, answers: Any, fqdn: str) -> list[tuple[str, Any]]:
+    """``(owner, rdata)`` for the ServiceMode records an owner resolves to.
+
+    RFC 9460 §2.4.2: if the RRset holds an AliasMode record (priority 0),
+    the ServiceMode records beside it are ignored and the alias target's
+    ServiceMode records are used instead. An AliasMode TargetName of "."
+    means the service is unavailable (§2.5.1), so nothing is returned.
+
+    ``owner`` is the name each record was found at, which a ServiceMode
+    TargetName of "." refers to (§2.5.2): the answer's canonical name, so
+    the CNAME target when the query followed one, or the alias target's.
+    """
+    aliases = [r for r in answers if r.priority == 0]
+    if not aliases:
+        owner = _rrset_owner(answers, fqdn)
+        return [(owner, r) for r in answers]
+
+    # One AliasMode record per RRset (§2.4.2); with several, use the first.
+    alias_target = str(aliases[0].target).rstrip(".")
+    if not alias_target:
+        return []
+    logger.debug("Following SVCB AliasMode", fqdn=fqdn, alias_target=alias_target)
+    try:
+        alias_answers = await resolver.resolve(alias_target, "SVCB")
+    except Exception:
+        logger.debug("AliasMode resolution failed", alias=alias_target)
+        return []
+    owner = _rrset_owner(alias_answers, alias_target)
+    return [(owner, r) for r in alias_answers if r.priority > 0]
+
+
+def _rdata_protocol(rdata: Any) -> Protocol | None:
+    """The agent protocol one SVCB rdata names (bap, then alpn), or ``None``."""
+    from dns_aid.core.bap import normalize_bap
+
+    alpn_values: list[str] = []
+    params = getattr(rdata, "params", None) or {}
+    alpn_param = params.get(1) if hasattr(params, "get") else None
+    for _id in getattr(alpn_param, "ids", None) or []:
+        with contextlib.suppress(Exception):
+            alpn_values.append(_id.decode() if isinstance(_id, (bytes, bytearray)) else str(_id))
+    bap = normalize_bap(_parse_svcb_custom_params(str(rdata)).get("bap"))
+    return _explicit_protocol(bap, alpn_values)
+
+
+def _select_service_rdatas(
+    rdatas: list[tuple[str, Any]],
+    protocol: Protocol,
+    *,
+    all_protocols: bool,
+    strict_protocol: bool = False,
+) -> list[tuple[str, Any]]:
+    """Choose which ``(owner, rdata)`` pairs at one owner become AgentRecords.
+
+    Candidates are taken in SvcPriority order (RFC 9460 §2.4.1; the sort is
+    stable, so equal priorities keep answer order). A record that names no
+    protocol we model (e.g. ``alpn="h2"`` with no bap) is labelled with the
+    probe ``protocol`` downstream, so it only stands in for ``protocol``
+    when no record names ``protocol`` itself.
+
+    - ``all_protocols=True``: the lowest-priority record per protocol.
+    - ``all_protocols=False``: the lowest-priority record for ``protocol``,
+      else an unnamed one. When the owner publishes neither, nothing with
+      ``strict_protocol=True``, otherwise the lowest-priority record overall
+      (the caller then sees that record's own protocol).
+    """
+    ordered = sorted(rdatas, key=lambda pair: pair[1].priority)
+    named = [(pair, _rdata_protocol(pair[1])) for pair in ordered]
+    unnamed = [pair for pair, p in named if p is None]
+
+    if not all_protocols:
+        for pair, proto in named:
+            if proto == protocol:
+                return [pair]
+        if unnamed:
+            return unnamed[:1]
+        return [] if strict_protocol else ordered[:1]
+
+    seen: set[Protocol] = set()
+    picked: list[tuple[str, Any]] = []
+    for pair, proto in named:
+        if proto is not None and proto not in seen:
+            seen.add(proto)
+            picked.append(pair)
+    if unnamed and protocol not in seen:
+        picked.append(unnamed[0])
+    return sorted(picked, key=lambda pair: pair[1].priority)
+
+
+async def _agent_record_from_rdata(
+    rdata: Any,
+    *,
+    owner: str,
+    domain: str,
+    name: str,
+    fqdn: str,
+    probe: Protocol,
+    resolved_via_legacy: bool,
+) -> AgentRecord | None:
+    """Build an AgentRecord from one ServiceMode SVCB rdata at ``fqdn``.
+
+    Fetches the capability descriptor named by the record (``cap`` /
+    ``well-known``) and falls back to the owner's TXT. Returns ``None`` when
+    the record must be refused (cap-sha256 mismatch).
+    """
+    # Parse ServiceMode SVCB record
+    target = str(rdata.target).rstrip(".")
+    if not target:
+        # RFC 9460 §2.5.2: in ServiceMode a TargetName of "." means the
+        # owner name itself (see _service_mode_rdatas for which owner).
+        target = owner
+
+    # Extract standard parameters
+    port = 443
+    ipv4_hint = None
+    ipv6_hint = None
+    alpn_values: list[str] = []
+
+    if hasattr(rdata, "params") and rdata.params:
+        # alpn (SvcParamKey 1) — draft-02 carries the agent protocol
+        # here when `bap` is absent (the default publish shape). A
+        # record may advertise several alpn ids, so collect them all
+        # and let _reconcile_protocol pick the one we model. Decode
+        # defensively: a single malformed id must not drop the record.
+        alpn_param = rdata.params.get(1)
+        if alpn_param is not None:
+            for _id in getattr(alpn_param, "ids", None) or []:
+                with contextlib.suppress(Exception):
+                    alpn_values.append(
+                        _id.decode() if isinstance(_id, (bytes, bytearray)) else str(_id)
+                    )
+        # Port (SvcParamKey 3)
+        port_param = rdata.params.get(3)
+        if port_param and hasattr(port_param, "port"):
+            port = port_param.port
+        # ipv4hint (SvcParamKey 4) — per IETF draft Section 4.4.2,
+        # SHOULD be used to reduce follow-up A/AAAA queries
+        ipv4_param = rdata.params.get(4)
+        if ipv4_param:
+            addrs = getattr(ipv4_param, "addresses", None)
+            if addrs:
+                ipv4_hint = str(addrs[0])
+        # ipv6hint (SvcParamKey 6)
+        ipv6_param = rdata.params.get(6)
+        if ipv6_param:
+            addrs = getattr(ipv6_param, "addresses", None)
+            if addrs:
+                ipv6_hint = str(addrs[0])
+    elif hasattr(rdata, "port") and rdata.port:
+        port = rdata.port
+
+    # Extract DNS-AID custom params from SVCB presentation format.
+    # dnspython stores params as a dict keyed by SvcParamKey integers.
+    # Custom/private-use params may appear as string keys in the
+    # presentation format. We parse the text representation to extract them.
+    svcb_text = str(rdata)
+    custom_params = _parse_svcb_custom_params(svcb_text)
+
+    cap_uri = custom_params.get("cap")
+    cap_sha256 = custom_params.get("cap-sha256")
+    well_known_path = _well_known_from_rdata(rdata, fqdn, custom_params.get("well-known"))
+    # draft-02 §5.1 (Bulk Agent Protocol, experimental): `bap`
+    # carries a single agent-protocol identifier per record in
+    # either bare (``mcp``) or versioned (``mcp=1.0``) form.
+    # Pre-draft-02 records may have a comma-separated list; the
+    # shared ``normalize_bap`` helper collapses that to the
+    # first non-empty token and warns so the data loss is
+    # observable. Use the same helper in the SDK and indexer
+    # so all consumers agree on the collapse semantics.
+    from dns_aid.core.bap import normalize_bap
+
+    bap = normalize_bap(custom_params.get("bap"))
+
+    # draft-02: the protocol lives in the SVCB record, not the FQDN.
+    # Stamp the record's true protocol (bap, then alpn) over the query
+    # probe so by-FQDN, zone-walk, and HTTP-index discovery all label
+    # the agent correctly — otherwise a default-published a2a/https
+    # agent (alpn, no bap) is mislabeled with the mcp probe and fails
+    # the JWS binding check (payload.alpn == agent.protocol.value).
+    protocol = _reconcile_protocol(probe, bap, alpn_values)
+
+    policy_uri = custom_params.get("policy")
+    realm = custom_params.get("realm")
+    connect_class = custom_params.get("connect-class")
+    connect_meta = custom_params.get("connect-meta")
+    enroll_uri = custom_params.get("enroll-uri")
+    # The JWS record signature (`sig`, key65405). Parsing is
+    # unconditional and independent of DNSSEC: the value is carried on
+    # the record whether or not it will later be verified. Verification
+    # itself runs for every agent carrying a sig -- see
+    # _verify_agent_signatures for why a DNSSEC-validated record does
+    # not suppress it.
+    # Every name in DNS_AID_KEY_MAP must be extracted here; the
+    # completeness test in tests/unit/core/test_svcb_param_coverage.py
+    # fails if a key is added to the map without being wired up.
+    sig = custom_params.get("sig")
+
+    # Capability tiers (descriptor fetch, agent card, TXT); shared
+    # with the TXT fallback path. None means refuse (digest mismatch).
+    descriptor = await _resolve_descriptor(fqdn, target, cap_uri, cap_sha256, well_known_path)
+    if descriptor is None:
+        return None
+    capabilities = descriptor.capabilities
+    capability_source = descriptor.capability_source
+    agent_card = descriptor.agent_card
+    cap_sha256_applied = descriptor.cap_sha256_applied
+    cap_metadata = descriptor.cap_metadata
+
+    return AgentRecord(
+        name=name,
+        domain=domain,
+        protocol=protocol,
+        target_host=target,
+        port=port,
+        ipv4_hint=ipv4_hint,
+        ipv6_hint=ipv6_hint,
+        capabilities=capabilities,
+        legacy_resolved=resolved_via_legacy,
+        cap_uri=cap_uri,
+        cap_sha256=cap_sha256,
+        cap_sha256_verified=cap_sha256_applied,
+        cap_metadata=cap_metadata,
+        well_known_path=well_known_path,
+        bap=bap,
+        policy_uri=policy_uri,
+        realm=realm,
+        connect_class=connect_class,
+        connect_meta=connect_meta,
+        enroll_uri=enroll_uri,
+        sig=sig,
+        capability_source=capability_source,
+        endpoint_source="dns_svcb",  # Endpoint resolved via DNS SVCB lookup
+        agent_card=agent_card,
+    )
 
 
 # Derive the recognised DNS-AID SvcParamKey name set from the
@@ -881,6 +1061,48 @@ async def _query_single_agent(
 from dns_aid.core.models import DNS_AID_KEY_MAP, DNS_AID_KEY_MAP_REVERSE  # noqa: E402
 
 _DNS_AID_KEY_NAMES: frozenset[str] = frozenset(DNS_AID_KEY_MAP.keys())
+
+
+def _well_known_from_rdata(rdata: Any, fqdn: str, text_value: str | None) -> str | None:
+    """The record's ``well-known`` suffix, decoded from the raw SvcParam bytes.
+
+    Handles both the plain string DNS-AID publishes and the
+    draft-mk-dnsop-svcb-well-known-01 length-prefixed list (#317); with
+    several suffixes the first one that validates is used. The text
+    rendering is only a fallback for rdata without raw params. An
+    undecodable or invalid value is logged and treated as absent: the
+    record is kept, its descriptor just isn't fetched.
+    """
+    from dns_aid.core.well_known import WellKnownDecodeError, read_well_known
+    from dns_aid.utils.validation import ValidationError, validate_well_known_path
+
+    try:
+        suffixes = read_well_known(rdata)
+    except WellKnownDecodeError as exc:
+        logger.warning(
+            "well-known SvcParamKey undecodable — skipping descriptor fetch",
+            fqdn=fqdn,
+            reason=str(exc),
+        )
+        return None
+    if suffixes is None:
+        suffixes = [text_value] if text_value else []
+    for suffix in suffixes:
+        try:
+            validate_well_known_path(suffix)
+        except ValidationError:
+            continue
+        return suffix
+    if suffixes:
+        # Keep the record, skip only the descriptor fetch. Passing the invalid
+        # value on made AgentRecord validation reject it, which dropped the
+        # whole agent with nothing above debug level.
+        logger.warning(
+            "well-known SvcParamKey rejected — skipping descriptor fetch",
+            fqdn=fqdn,
+            well_known=suffixes,
+        )
+    return None
 
 
 def _parse_svcb_custom_params(svcb_text: str) -> dict[str, str]:
@@ -1339,7 +1561,7 @@ async def _query_capabilities(fqdn: str) -> list[str]:
     capabilities = []
 
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
         answers = await resolver.resolve(fqdn, "TXT")
 
         for rdata in answers:
@@ -1391,6 +1613,11 @@ def _reconcile_protocol(
     ``bap or alpn`` rule and keeps ``AgentRecord.protocol`` consistent with
     the signed ``alpn`` the JWS binding check compares against.
     """
+    return _explicit_protocol(bap, alpn) or probe
+
+
+def _explicit_protocol(bap: str | None, alpn: str | list[str] | None = None) -> Protocol | None:
+    """The protocol a record names itself (bap, then alpn), or ``None``."""
     from dns_aid.core.bap import split_bap_token
 
     candidates: list[str] = []
@@ -1408,7 +1635,7 @@ def _reconcile_protocol(
                 return Protocol(candidate.strip().lower())
             except ValueError:
                 continue
-    return probe
+    return None
 
 
 def _collect_agent_results(results: list[Any]) -> list[AgentRecord]:
@@ -1446,16 +1673,29 @@ async def _discover_agents_in_zone(
 
     First tries the TXT index at _index._agents.{domain} via direct DNS query.
     Falls back to probing hardcoded common names if the index is unavailable.
+
+    Each owner yields one AgentRecord per agent protocol it publishes
+    (draft-02 §3.1.1), whichever protocol the index entry names. With
+    ``protocol`` set, only records for that protocol are returned; the
+    filter applies to the record's own bap/alpn, so an owner listed in the
+    index as ``x:a2a`` that also publishes mcp is found by
+    ``protocol=mcp``, and an a2a record is never returned for it.
     """
     from dns_aid.core.indexer import read_index_via_dns
 
     index_entries = await read_index_via_dns(domain)
 
     sem = asyncio.Semaphore(20)
+    queried: set[tuple[str, Protocol]] = set()
 
-    async def _query_with_sem(name: str, proto: Protocol) -> AgentRecord | None:
+    async def _query_with_sem(name: str, proto: Protocol) -> list[AgentRecord]:
+        probe = protocol or proto
+        key = (name.lower(), probe)
+        if key in queried:
+            return []
+        queried.add(key)
         async with sem:
-            return await _query_single_agent(domain, name, proto, allow_legacy=allow_legacy)
+            return await _query_owner_agents(domain, name, probe, allow_legacy=allow_legacy)
 
     if index_entries:
         logger.debug(
@@ -1463,9 +1703,11 @@ async def _discover_agents_in_zone(
             domain=domain,
             entry_count=len(index_entries),
         )
-        tasks = _build_index_tasks(index_entries, protocol, _query_with_sem)
+        # Query every indexed owner: the index names one protocol per entry
+        # but the owner may publish more, so filter on the records instead.
+        tasks = _build_index_tasks(index_entries, None, _query_with_sem)
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        return _collect_agent_results(results)
+        return _filter_by_protocol(_collect_agent_results(_flatten_results(results)), protocol)
 
     # Fallback: probe hardcoded common names
     logger.debug("No TXT index found, falling back to common name probing", domain=domain)
@@ -1491,7 +1733,25 @@ async def _discover_agents_in_zone(
             tasks.append(_query_with_sem(agent_name, proto))
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
-    return _collect_agent_results(results)
+    return _filter_by_protocol(_collect_agent_results(_flatten_results(results)), protocol)
+
+
+def _flatten_results(results: list[Any]) -> list[Any]:
+    """Flatten gather results where each task returned a list of records."""
+    flat: list[Any] = []
+    for r in results:
+        if isinstance(r, list):
+            flat.extend(r)
+        else:
+            flat.append(r)
+    return flat
+
+
+def _filter_by_protocol(agents: list[AgentRecord], protocol: Protocol | None) -> list[AgentRecord]:
+    """Keep only records whose (reconciled) protocol is ``protocol``."""
+    if protocol is None:
+        return agents
+    return [a for a in agents if a.protocol == protocol]
 
 
 def _parse_fqdn(fqdn: str) -> tuple[str | None, str | None]:
@@ -2233,7 +2493,10 @@ async def _fetch_agent_json_auth(host: str, timeout: float = 5.0) -> dict | None
     return None
 
 
-async def discover_at_fqdn(fqdn: str) -> AgentRecord | None:
+@scoped_nameservers
+async def discover_at_fqdn(
+    fqdn: str, *, nameservers: str | Sequence[str] | None = None
+) -> AgentRecord | None:
     """
     Discover agent at a specific FQDN.
 
@@ -2247,6 +2510,7 @@ async def discover_at_fqdn(fqdn: str) -> AgentRecord | None:
             - ``"chat.example.com"`` (draft-02 flat)
             - ``"chat._agents.example.com"`` (draft-02 walkable)
             - ``"_chat._a2a._agents.example.com"`` (legacy -01)
+        nameservers: Resolver override, as for :func:`discover`.
 
     Returns:
         AgentRecord if found, None otherwise.
