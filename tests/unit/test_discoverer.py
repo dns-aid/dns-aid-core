@@ -94,7 +94,7 @@ class TestDiscover:
         ) as mock_query:
             result = await discover("example.com", protocol="mcp", name="chat")
             mock_query.assert_called_once_with(
-                "example.com", "chat", Protocol.MCP, allow_legacy=None
+                "example.com", "chat", Protocol.MCP, allow_legacy=None, strict_protocol=True
             )
             assert result.domain == "example.com"
             assert result.query == "chat.example.com"
