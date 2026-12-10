@@ -176,6 +176,8 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
     Returns dict with target, port, and validity info, or None if not found.
     """
     try:
+        from dns_aid.core.discoverer import _rrset_owner
+
         resolver = make_resolver()
 
         # Query SVCB record
@@ -192,17 +194,19 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
         # Lowest SvcPriority first (RFC 9460 §2.4.1) so the record reported
         # does not depend on the order the resolver returned the RRset in.
         ordered = sorted(answers, key=lambda r: r.priority)
-        pins = _cap_pins(ordered, answers)
+        # The name the answer was found at: the canonical name when a CNAME
+        # was followed, else the queried name. Same helper as discovery, so
+        # verify and discover agree on what a TargetName of "." stands for.
+        owner = _rrset_owner(answers, fqdn)
+        pins = _cap_pins(ordered, owner)
         for rdata in ordered:
             target = str(rdata.target).rstrip(".")
             if not target and rdata.priority > 0:
                 # RFC 9460 §2.5.2: in ServiceMode a TargetName of "." means
-                # the record's owner name. That is the name the answer was
-                # found at: the queried name, or the canonical name when a
-                # CNAME was followed. In AliasMode (§2.5.1) "." means "no
-                # service", so that case keeps the empty target and stays
-                # invalid.
-                target = answers.canonical_name.to_text().rstrip(".")
+                # the record's owner name. In AliasMode (§2.5.1) "." means
+                # "no service", so that case keeps the empty target and
+                # stays invalid.
+                target = owner
 
             # Extract port from params
             port = 443
@@ -239,11 +243,11 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
     return None
 
 
-def _cap_pins(rdatas: list, answers) -> list[dict]:
+def _cap_pins(rdatas: list, owner: str) -> list[dict]:
     """``cap`` / ``cap-sha256`` / ``well-known`` of each ServiceMode rdata.
 
-    ``answers`` is the dnspython Answer the rdatas came from: its
-    ``canonical_name`` is the owner that a TargetName of ``.`` stands for.
+    ``owner`` is the owner name of the RRset the rdatas came from, which a
+    TargetName of ``.`` stands for (see ``discoverer._rrset_owner``).
     """
     from dns_aid.core.discoverer import _parse_svcb_custom_params, _well_known_from_rdata
 
@@ -256,11 +260,10 @@ def _cap_pins(rdatas: list, answers) -> list[dict]:
         target = str(rdata.target).rstrip(".")
         if not target:
             # RFC 9460 §2.5.2: in ServiceMode a TargetName of "." means the
-            # record's owner name: the canonical name when a CNAME was
-            # followed, else the queried name. Without this the well-known
-            # URL had no host, the pin came back "unverified" and a wrong
-            # pin kept the full score.
-            target = answers.canonical_name.to_text().rstrip(".")
+            # record's owner name. Without this the well-known URL had no
+            # host, the pin came back "unverified" and a wrong pin kept the
+            # full score.
+            target = owner
         params = _parse_svcb_custom_params(str(rdata))
         pins.append(
             {
