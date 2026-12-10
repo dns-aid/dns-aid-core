@@ -825,6 +825,21 @@ dig test-agent.$DNS_AID_TEST_ZONE SVCB +short
 dig test-agent.$DNS_AID_TEST_ZONE TXT +short
 ```
 
+If the name has several SVCB records, `verify` reports the one with the lowest
+SvcPriority. If a record publishes `cap-sha256` (`--cap-sha256` on publish), `verify`
+fetches the descriptor and prints `cap-sha256 matches served descriptor` with the result.
+A mismatch means discovery will refuse the record, so the record rates "Poor". The digest
+covers the exact bytes served, so recompute it whenever the descriptor changes:
+
+```python
+from pathlib import Path
+from dns_aid.core.cap_fetcher import cap_digest
+
+print(cap_digest(Path("agent-card.json").read_bytes()))
+```
+
+The value must match exactly: unpadded base64url, with no surrounding whitespace.
+
 ### Step 3: Discover Agents
 
 ```bash
@@ -906,6 +921,26 @@ dns-aid discover example.com --use-http-index
 dns-aid discover example.com --json              # DNS only
 dns-aid discover example.com --use-http-index --json  # HTTP index
 ```
+
+### Choosing the Resolver
+
+By default `discover` and `verify` query the resolver in `/etc/resolv.conf`, and the
+DNSSEC status they report is that resolver's AD bit. On a network whose resolver you do
+not trust (venue or hotel Wi-Fi, a container behind a DNS proxy), point them at a
+validating resolver instead:
+
+```bash
+dns-aid discover example.com --resolver 10.53.0.3
+dns-aid verify my-agent.example.com --resolver 10.53.0.3#5353
+dns-aid discover example.com --resolver https://dns.example/dns-query
+```
+
+`--resolver` (alias `--nameserver`) can be repeated and accepts an IP address, `IP#port`,
+`[v6]:port` or an `https://` DoH URL. In Python, pass `nameservers="10.53.0.3"` (or a list)
+to `discover()`, `discover_at_fqdn()` or `verify()`. The MCP tools take `resolver=[...]`
+but only accept plain IP addresses on port 53. HTTP fetches (capability documents, agent
+cards, JWKS) still use the system resolver. See the
+[API reference](api-reference.md#resolver-selection).
 
 ### Python Library
 

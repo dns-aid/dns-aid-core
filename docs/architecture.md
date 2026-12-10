@@ -216,6 +216,54 @@ Consumers MUST try the flat form first. Older publishers using the
 legacy `-01` form `_{name}._{protocol}._agents.{domain}` are
 resolvable when consumers set `DNS_AID_LEGACY_01_FALLBACK=1`.
 
+### Resolver Selection
+
+Every DNS lookup in discovery and verification (SVCB, TXT, DNSSEC and DANE checks,
+index and catalog pointer lookups) builds its resolver through
+`core/resolver.py:make_resolver()`. With no override that is a stock
+`dns.asyncresolver.Resolver()` reading `/etc/resolv.conf`, so the AD bit that DNS-AID
+reports is the system resolver's. `discover()`, `discover_at_fqdn()` and `verify()` accept
+`nameservers=`, and the CLI `--resolver` option feeds the same parameter. The
+`@scoped_nameservers` decorator wraps these entry points in `use_nameservers()`, which sets
+a `ContextVar`. Because the value lives in a context variable it follows the tasks the call
+gathers and does not leak between concurrent calls. With an override set, the resolver is
+built with `configure=False`, so `/etc/resolv.conf` is not read.
+
+Accepted nameservers are an IP address, an IP with a port, or an `https://` DoH URL. The
+CLI validates `--resolver` with `parse_nameservers` and exits 64 on bad input. The MCP
+tools (`resolver=`) are stricter because the caller is less trusted than the operator: only
+plain IP addresses on port 53, since a DoH URL would let a tool caller make the server issue
+HTTPS requests to an arbitrary URL and a custom port would let it probe other services.
+HTTP fetches (capability documents, agent cards, JWKS) are not affected and still resolve
+through the system resolver.
+
+### Descriptor Integrity (`cap-sha256`)
+
+A `cap-sha256` SvcParam pins the descriptor a record points to (unpadded base64url
+SHA-256). Discovery (`fetch_cap_document()`) and verification (`check_cap_digest()`)
+apply it the same way, and share the pieces in `core/cap_fetcher.py` and
+`utils/url_safety.py`:
+
+1. Pick the descriptor URL: an `https://` `cap` first, else the `well-known` value on the
+   SVCB target. Verify builds it with `descriptor_url()`, which follows discovery's
+   precedence, and both decode `well-known` from the raw SvcParam with the same helper.
+   For a ServiceMode TargetName of `.` the target is the owner name (RFC 9460 §2.5.2),
+   which is the CNAME target when the query followed one.
+2. Vet the URL with `validate_fetch_url_async()` and fetch it with `safe_fetch_bytes()`,
+   which vets every redirect hop the same way before sending it.
+3. Compare `cap_digest()` of the body with the published value, exactly. Padding or
+   whitespace in the published value is a mismatch.
+
+On a mismatch discovery drops the record (draft-02 §6.1). `verify()` checks every
+ServiceMode record that publishes `cap-sha256`, reports `cap_sha256_status` (`match`,
+`mismatch`, `unverified`, `absent`), withholds the 20 SVCB points and rates the record
+"Poor". A pin that cannot be checked (fetch blocked or failed, no https URL) is
+`unverified` in verify and leaves the record in discovery with
+`cap_sha256_verified=False`; neither changes the score.
+
+`verify()` reports the lowest-SvcPriority record when several are returned, so the
+reported target and port do not depend on answer order.
+
 ### HTTP Index Discovery
 
 ```
