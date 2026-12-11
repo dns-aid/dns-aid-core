@@ -167,6 +167,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mandatory. Only that record is skipped; others in the RRset are still used.
   A record making `ech` or `dohpath` mandatory is now skipped, since neither
   is implemented. From #132 by @nicknacnic.
+- Preserve the declared HTTP index protocol for flat and walkable FQDNs during
+  discovery, including HTTPS entries without a caller protocol filter (#277).
+  The declaration seeds the unfiltered DNS probe; an explicit caller filter
+  always selects its own protocol strictly, even when absent from the index.
+  DNS `bap`/`alpn` stays authoritative, so an entry
+  declared `https` whose record says `alpn=mcp` is found by
+  `discover(protocol="mcp")` as well as by `discover()`. An entry declaring no
+  supported protocol is kept only when its DNS record names one; it is never
+  guessed as MCP. Protocol evidence and endpoint come from the same selected
+  SVCB/HTTPS record, without a second DNS probe. A strict DNS mismatch cannot
+  turn into a matching HTTP-only fallback. Metadata provenance is unchanged.
 
 ## [0.28.1] - 2026-08-09
 

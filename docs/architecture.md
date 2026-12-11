@@ -274,6 +274,34 @@ reported target and port do not depend on answer order.
    - Not found → endpoint_source = "http_index_fallback"
 ```
 
+For flat or walkable FQDNs, the HTTP index's `capability.protocols` list is a
+hint for the DNS probe, not a gate on the lookup. The flat-owner SVCB query is
+protocol-independent, and the record's `bap`/`alpn` decides the protocol; the
+probe only labels a record that names none.
+
+- The probe is always the caller's filter when one is supplied, with strict
+  protocol selection even if the index omits that protocol. Without a filter,
+  it is the first supported declaration (declaration order; unknown, empty and
+  non-string values are skipped). A record that names no protocol may use the
+  declared probe, but cannot substantiate a filter absent from the declaration.
+- A caller filter also applies to the DNS-reconciled result. An entry the index
+  declares as `https` whose record says `alpn=mcp` is found by
+  `discover(protocol="mcp")`, as it is by an unfiltered `discover()`.
+- A nonempty list with no supported protocol still gets a DNS lookup, but the
+  agent is kept only when the record itself names a protocol. It is never
+  turned into a guessed MCP agent, and no HTTP-only record is built for it.
+- Protocol evidence comes from the selected ServiceMode record's `bap`/`alpn`
+  in that same lookup, including after AliasMode or legacy resolution. There
+  is no second probe to infer provenance from another record. The selection
+  uses SvcPriority within the matching protocol; endpoint and protocol stay
+  attached to that one record. A DNS answer without a matching protocol does
+  not become an HTTP-only matching agent; the existing fallback on absent
+  DNS answers retains its HTTP index provenance.
+- Entries without a declaration keep the existing caller-filter / MCP-A2A
+  fallback; legacy FQDN protocol labels keep their precedence.
+
+This is HTTP index adapter behavior, not a new DNS wire rule.
+
 ### Future Enhancement: HTTP Index Fallback in DNS Mode
 
 Currently the two discovery modes are independent — pure DNS never consults the

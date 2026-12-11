@@ -19,6 +19,7 @@ import os
 import shlex
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -663,6 +664,14 @@ def _rrset_owner(answers: object, queried: str) -> str:
     return str(canonical).rstrip(".") or queried.rstrip(".")
 
 
+@dataclass
+class _DNSProtocolEvidence:
+    """Protocol evidence from the same DNS lookup that built one agent record."""
+
+    protocol_mismatch: bool = False
+    explicit_protocol: Protocol | None = None
+
+
 async def _query_single_agent(
     domain: str,
     name: str,
@@ -670,6 +679,7 @@ async def _query_single_agent(
     *,
     allow_legacy: bool | None = None,
     strict_protocol: bool = False,
+    protocol_evidence: _DNSProtocolEvidence | None = None,
 ) -> AgentRecord | None:
     """Query DNS for one agent record at ``{name}.{domain}``.
 
@@ -684,6 +694,8 @@ async def _query_single_agent(
     to get every protocol at the owner.
 
     See :func:`_query_owner_agents` for the legacy -01 fallback.
+    ``protocol_evidence`` receives the selected record's explicit protocol
+    and distinguishes a strict mismatch from an absent DNS answer.
     """
     records = await _query_owner_agents(
         domain,
@@ -692,6 +704,7 @@ async def _query_single_agent(
         allow_legacy=allow_legacy,
         all_protocols=False,
         strict_protocol=strict_protocol,
+        protocol_evidence=protocol_evidence,
     )
     return records[0] if records else None
 
@@ -704,6 +717,7 @@ async def _query_owner_agents(
     allow_legacy: bool | None = None,
     all_protocols: bool = True,
     strict_protocol: bool = False,
+    protocol_evidence: _DNSProtocolEvidence | None = None,
 ) -> list[AgentRecord]:
     """Query DNS for the agent records at ``{name}.{domain}``.
 
@@ -794,6 +808,8 @@ async def _query_owner_agents(
             all_protocols=all_protocols,
             strict_protocol=strict_protocol,
         )
+        if protocol_evidence is not None:
+            protocol_evidence.protocol_mismatch = not selected
         records: list[AgentRecord] = []
         for owner, rdata in selected:
             record = await _agent_record_from_rdata(
@@ -807,6 +823,8 @@ async def _query_owner_agents(
             )
             if record is not None:
                 records.append(record)
+                if protocol_evidence is not None and not all_protocols:
+                    protocol_evidence.explicit_protocol = _rdata_protocol(rdata)
         return records
     except Exception as e:
         logger.debug("Failed to query agent", fqdn=fqdn, error=str(e))
@@ -1750,51 +1768,107 @@ async def _process_http_agent(
         )
         return None
 
-    # Under draft-02 the flat and walkable FQDN shapes don't carry the
-    # agent protocol — it lives in the SVCB `bap`/`alpn` SvcParam. If
-    # _parse_fqdn returned no protocol, use the caller-supplied protocol
-    # filter when present, otherwise try mcp then a2a (the SVCB params
-    # on the discovered record reveal the actual protocol).
-    candidate_protocols: list[Protocol]
+    # Under draft-02 the flat and walkable FQDN shapes don't carry the agent
+    # protocol, and the flat-owner SVCB query is protocol-independent: the
+    # probe only shapes the query and labels a record that names no protocol
+    # itself. The record's bap/alpn is authoritative. The index's declared
+    # protocols are a hint for the probe, never a gate on the DNS lookup:
+    # a caller filter is applied to the DNS-reconciled result (#277).
+    http_only_protocol: Protocol | None
+    require_dns_signal = False
     if fqdn_protocol_str:
         try:
-            candidate_protocols = [Protocol(fqdn_protocol_str.lower())]
+            candidate_protocols = [Protocol(fqdn_protocol_str)]
         except ValueError:
             logger.debug(
-                "Unknown protocol in FQDN",
+                "Unknown protocol in HTTP index FQDN",
                 agent=http_agent.name,
-                fqdn=http_agent.fqdn,
                 protocol=fqdn_protocol_str,
             )
             return None
+        # Apply caller-side protocol filter when the FQDN carries the protocol.
+        if protocol and candidate_protocols[0] != protocol:
+            return None
+        http_only_protocol = candidate_protocols[0]
+    elif http_agent.protocols:
+        declared: list[Protocol] = []
+        for value in http_agent.protocols:
+            if not isinstance(value, str):
+                continue
+            try:
+                declared_protocol = Protocol(value.lower())
+            except ValueError:
+                continue
+            if declared_protocol not in declared:
+                declared.append(declared_protocol)
+        if declared:
+            # A caller's filter selects the DNS record even when the index
+            # omits it. In that case DNS must name the protocol itself: an
+            # unnamed record must not be relabelled against the declaration.
+            probe = protocol if protocol is not None else declared[0]
+            candidate_protocols = [probe]
+            http_only_protocol = probe if protocol is None or protocol in declared else None
+            require_dns_signal = protocol is not None and protocol not in declared
+        else:
+            # Nothing we support is declared. DNS may still name a protocol we
+            # model, so ask it, but keep the result only if the record itself
+            # names one: an unsupported declaration must not become a guessed
+            # MCP agent, from DNS or from HTTP-only data.
+            candidate_protocols = [protocol] if protocol else [Protocol.MCP, Protocol.A2A]
+            http_only_protocol = None
+            require_dns_signal = True
     elif protocol is not None:
         candidate_protocols = [protocol]
+        http_only_protocol = protocol
     else:
         candidate_protocols = [Protocol.MCP, Protocol.A2A]
-
-    # Apply caller-side protocol filter when the FQDN-carried protocol
-    # is known and doesn't match.
-    if fqdn_protocol_str and protocol and candidate_protocols[0] != protocol:
-        return None
+        http_only_protocol = None  # set from the probe that answered, below
 
     agent_protocol = candidate_protocols[0]
     agent = None
     for proto in candidate_protocols:
-        agent = await _query_single_agent(domain, dns_agent_name, proto)
+        evidence = _DNSProtocolEvidence()
+        agent = await _query_single_agent(
+            domain,
+            dns_agent_name,
+            proto,
+            strict_protocol=protocol is not None,
+            protocol_evidence=evidence,
+        )
         if agent:
+            if require_dns_signal and evidence.explicit_protocol is None:
+                logger.debug(
+                    "HTTP index entry requires an explicit DNS protocol",
+                    agent=http_agent.name,
+                    declared=http_agent.protocols,
+                )
+                return None
             agent_protocol = proto
             break
+        if evidence.protocol_mismatch:
+            # DNS answered, but no record matched the requested protocol. Do
+            # not turn a strict mismatch into an HTTP-only matching agent.
+            return None
 
     if agent:
+        # DNS reconciliation may have changed the probe; never return a
+        # different protocol from the one the caller explicitly requested.
+        if protocol is not None and agent.protocol != protocol:
+            return None
         _enrich_from_http_index(agent, http_agent)
         return agent
+
+    if require_dns_signal or (http_agent.protocols and http_only_protocol is None):
+        return None
 
     logger.debug(
         "DNS lookup failed for HTTP index agent, using HTTP data only",
         agent=http_agent.name,
         fqdn=http_agent.fqdn,
     )
-    return _http_agent_to_record(http_agent, domain, dns_agent_name, agent_protocol)
+    return _http_agent_to_record(
+        http_agent, domain, dns_agent_name, http_only_protocol or agent_protocol
+    )
 
 
 # Cap tools/skills lifted from a fetched ARD card onto a record.
