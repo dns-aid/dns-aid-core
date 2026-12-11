@@ -254,6 +254,8 @@ class TestCheckDnssecDetail:
             async def side_effect(name: str, rdtype: str) -> MagicMock:
                 if rdtype == "SVCB":
                     return mock_svcb_answer
+                if rdtype == "SOA" and name == "example.com":
+                    return MagicMock()
                 if rdtype == "DNSKEY":
                     return mock_dnskey_answer
                 raise dns.resolver.NXDOMAIN()
@@ -274,6 +276,142 @@ class TestCheckDnssecDetail:
             detail = await _check_dnssec_detail("_test._mcp._agents.example.com")
             assert detail.validated is False
             assert detail.algorithm is None
+
+
+def _dnskey(algorithm: int) -> MagicMock:
+    """A DNSKEY answer holding one key with the given algorithm number."""
+    rdata = MagicMock()
+    rdata.algorithm = algorithm
+    answer = MagicMock()
+    answer.__iter__ = MagicMock(return_value=iter([rdata]))
+    return answer
+
+
+def _resolver_with(records: dict[tuple[str, str], MagicMock], ad: bool) -> AsyncMock:
+    """A mocked ``resolve`` serving only ``records``; anything else is NoAnswer."""
+    svcb = MagicMock()
+    svcb.response = MagicMock()
+    svcb.response.flags = (dns.flags.AD | dns.flags.QR) if ad else dns.flags.QR
+
+    async def side_effect(name: str, rdtype: str) -> MagicMock:
+        if rdtype == "SVCB":
+            return svcb
+        if (name, rdtype) in records:
+            return records[(name, rdtype)]
+        raise dns.resolver.NoAnswer()
+
+    return AsyncMock(side_effect=side_effect)
+
+
+class TestCheckDnssecDetailUsesAgentZone:
+    """DNSSEC detail describes the agent's own zone, not a parent's (#306)."""
+
+    async def test_unsigned_zone_under_signed_tld_reports_nothing(self) -> None:
+        """An unsigned zone gets no algorithm, NSEC3 or chain from its TLD."""
+        records = {
+            ("dnsaid.example.com", "SOA"): MagicMock(),
+            ("com", "SOA"): MagicMock(),
+            ("com", "DNSKEY"): _dnskey(8),
+            ("com", "NSEC3PARAM"): MagicMock(),
+            ("com", "DS"): MagicMock(),
+        }
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
+            resolver_instance = MockResolver.return_value
+            resolver_instance.use_edns = MagicMock()
+            resolver_instance.resolve = _resolver_with(records, ad=False)
+
+            detail = await _check_dnssec_detail("_a._mcp._agents.dnsaid.example.com")
+
+        assert detail.algorithm is None
+        assert detail.algorithm_strength is None
+        assert detail.nsec3_present is False
+        assert detail.chain_depth == 0
+        assert detail.chain_complete is False
+
+    async def test_signed_zone_uses_its_own_key_and_nsec(self) -> None:
+        """A signed zone using NSEC is not reported as NSEC3 because its TLD is."""
+        records = {
+            ("dnsaid.example.cloud", "SOA"): MagicMock(),
+            ("dnsaid.example.cloud", "DNSKEY"): _dnskey(13),
+            ("dnsaid.example.cloud", "DS"): MagicMock(),
+            ("example.cloud", "SOA"): MagicMock(),
+            ("example.cloud", "DNSKEY"): _dnskey(8),
+            ("example.cloud", "DS"): MagicMock(),
+            ("cloud", "SOA"): MagicMock(),
+            ("cloud", "DNSKEY"): _dnskey(8),
+            ("cloud", "NSEC3PARAM"): MagicMock(),
+            ("cloud", "DS"): MagicMock(),
+        }
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
+            resolver_instance = MockResolver.return_value
+            resolver_instance.use_edns = MagicMock()
+            resolver_instance.resolve = _resolver_with(records, ad=True)
+
+            detail = await _check_dnssec_detail("_a._mcp._agents.dnsaid.example.cloud")
+
+        assert detail.algorithm == "ECDSAP256SHA256"
+        assert detail.nsec3_present is False
+        assert detail.chain_depth == 3
+        assert detail.chain_complete is True
+
+    async def test_nsec3_at_agent_zone_apex_is_reported(self) -> None:
+        records = {
+            ("example.com", "SOA"): MagicMock(),
+            ("example.com", "DNSKEY"): _dnskey(13),
+            ("example.com", "NSEC3PARAM"): MagicMock(),
+            ("example.com", "DS"): MagicMock(),
+            ("com", "SOA"): MagicMock(),
+            ("com", "DS"): MagicMock(),
+        }
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
+            resolver_instance = MockResolver.return_value
+            resolver_instance.use_edns = MagicMock()
+            resolver_instance.resolve = _resolver_with(records, ad=True)
+
+            detail = await _check_dnssec_detail("_a._mcp._agents.example.com")
+
+        assert detail.nsec3_present is True
+        assert detail.chain_depth == 2
+
+    async def test_chain_skips_names_that_are_not_zone_cuts(self) -> None:
+        """A name between two zones (no SOA) does not end the chain."""
+        records = {
+            ("dnsaid.team.example.com", "SOA"): MagicMock(),
+            ("dnsaid.team.example.com", "DNSKEY"): _dnskey(13),
+            ("dnsaid.team.example.com", "DS"): MagicMock(),
+            ("example.com", "SOA"): MagicMock(),
+            ("example.com", "DS"): MagicMock(),
+            ("com", "SOA"): MagicMock(),
+            ("com", "DS"): MagicMock(),
+        }
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
+            resolver_instance = MockResolver.return_value
+            resolver_instance.use_edns = MagicMock()
+            resolver_instance.resolve = _resolver_with(records, ad=True)
+
+            detail = await _check_dnssec_detail("_a._mcp._agents.dnsaid.team.example.com")
+
+        assert detail.chain_depth == 3
+
+    async def test_chain_stops_at_first_zone_without_ds(self) -> None:
+        """A signed zone above an unsigned delegation is not counted."""
+        records = {
+            ("dnsaid.example.com", "SOA"): MagicMock(),
+            ("dnsaid.example.com", "DNSKEY"): _dnskey(13),
+            ("dnsaid.example.com", "DS"): MagicMock(),
+            ("example.com", "SOA"): MagicMock(),
+            ("com", "SOA"): MagicMock(),
+            ("com", "DS"): MagicMock(),
+        }
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
+            resolver_instance = MockResolver.return_value
+            resolver_instance.use_edns = MagicMock()
+            resolver_instance.resolve = _resolver_with(records, ad=False)
+
+            detail = await _check_dnssec_detail("_a._mcp._agents.dnsaid.example.com")
+
+        assert detail.chain_depth == 1
+        assert detail.chain_complete is False
 
 
 # =============================================================================

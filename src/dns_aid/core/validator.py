@@ -450,12 +450,22 @@ _ALGORITHM_STRENGTH: dict[str, str] = {
 }
 
 
+async def _is_zone_apex(resolver: dns.asyncresolver.Resolver, name: str) -> bool:
+    """Return True if ``name`` owns an SOA record, i.e. is the apex of a zone."""
+    try:
+        await resolver.resolve(name, "SOA")
+    except Exception:
+        return False
+    return True
+
+
 async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:
     """
     Check DNSSEC validation and extract granular detail for trust scoring.
 
-    Extracts algorithm from DNSKEY records, checks for NSEC3, measures
-    chain depth by walking DS records up the tree, and checks the AD flag.
+    Finds the apex of the agent's own zone, then extracts the algorithm
+    from its DNSKEY records, checks it for NSEC3, measures chain depth by
+    walking DS records from it towards the root, and checks the AD flag.
 
     Returns:
         DNSSECDetail with populated fields.
@@ -479,48 +489,53 @@ async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:
             detail.ad_flag = ad_flag
             detail.validated = ad_flag
 
-        # Extract algorithm from DNSKEY records at the zone apex
-        # Walk from the FQDN up to find the zone with DNSKEY
+        # DNSKEY, NSEC3PARAM and DS describe the agent's own zone, so find its
+        # apex first: the closest enclosing name that owns an SOA record.
+        # Taking them from whichever ancestor answers first reports a parent
+        # zone's DNSSEC (often the TLD's) as the agent's (#306).
         parts = fqdn.rstrip(".").split(".")
-        algorithm_name: str | None = None
-        for i in range(len(parts)):
-            zone = ".".join(parts[i:])
-            try:
-                dnskey_answer = await resolver.resolve(zone, "DNSKEY")
+        names = [".".join(parts[i:]) for i in range(len(parts))]
+        apex_index: int | None = None
+        for i, name in enumerate(names):
+            if await _is_zone_apex(resolver, name):
+                apex_index = i
+                break
+
+        if apex_index is not None:
+            apex = names[apex_index]
+
+            # Algorithm from the DNSKEY records at the apex (none if unsigned)
+            with contextlib.suppress(Exception):
+                dnskey_answer = await resolver.resolve(apex, "DNSKEY")
                 for rdata in dnskey_answer:
                     alg_num = rdata.algorithm
                     algorithm_name = _DNSSEC_ALGORITHM_MAP.get(alg_num, f"UNKNOWN({alg_num})")
                     detail.algorithm = algorithm_name
                     detail.algorithm_strength = _ALGORITHM_STRENGTH.get(algorithm_name, "unknown")
                     break  # Use first DNSKEY found
-                if algorithm_name:
-                    break
-            except Exception:  # nosec B112 — walking DNS tree, zone may lack DNSKEY
-                continue
 
-        # Check for NSEC3 records (query NSEC3PARAM at zone apex)
-        for i in range(len(parts)):
-            zone = ".".join(parts[i:])
-            try:
-                await resolver.resolve(zone, "NSEC3PARAM")
+            # NSEC3 in use if the apex has an NSEC3PARAM record
+            with contextlib.suppress(Exception):
+                await resolver.resolve(apex, "NSEC3PARAM")
                 detail.nsec3_present = True
-                break
-            except Exception:  # nosec B112 — walking DNS tree, zone may lack NSEC3PARAM
-                continue
 
-        # Measure chain depth by counting DS records from zone up to root
-        chain_depth = 0
-        for i in range(len(parts)):
-            zone = ".".join(parts[i:])
-            if not zone:
-                continue
-            try:
-                await resolver.resolve(zone, "DS")
+            # Chain depth: DS links from the agent's zone up towards the root.
+            # Names between zone cuts are skipped; the count stops at the first
+            # zone with no DS, since an unsigned delegation breaks the chain
+            # and a signed zone above it is not part of the agent's chain.
+            chain_depth = 0
+            for i in range(apex_index, len(names)):
+                name = names[i]
+                if i > apex_index and not await _is_zone_apex(resolver, name):
+                    continue
+                try:
+                    await resolver.resolve(name, "DS")
+                except Exception:  # no DS here: the chain ends
+                    break
                 chain_depth += 1
-            except Exception:  # nosec B112 — walking DNS tree, zone may lack DS
-                continue
-        detail.chain_depth = chain_depth
-        detail.chain_complete = chain_depth > 0 and detail.ad_flag
+            detail.chain_depth = chain_depth
+
+        detail.chain_complete = detail.chain_depth > 0 and detail.ad_flag
 
     except Exception as e:
         logger.debug("DNSSEC detail check failed", fqdn=fqdn, error=str(e))
