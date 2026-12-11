@@ -123,8 +123,6 @@ _SCHEME_ALIASES = {"bearer": "bearer", "apikey": "api_key", "api_key": "api_key"
 
 # RFC 9110 token, for an API key header name taken from a card.
 _HEADER_NAME = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
-# Unreserved characters only, for an API key query parameter name.
-_QUERY_PARAM = re.compile(r"^[A-Za-z0-9._~-]{1,64}$")
 
 
 def _normalize_scheme(kind: str) -> str:
@@ -134,9 +132,12 @@ def _normalize_scheme(kind: str) -> str:
 def _api_key_placement(inner: dict[str, Any]) -> dict[str, str] | None:
     """Where an OpenAPI-style apiKey scheme puts the key, as ApiKeyAuthHandler config.
 
-    Only a syntactically valid header or query parameter name is taken from
-    the card. ``in: cookie`` (no handler support) or a bad name yields None,
-    which leaves the handler on its defaults.
+    Only a syntactically valid header name is taken from the card. A card
+    cannot move the key into the URL: ``in: query`` would put the caller's
+    key in proxy and access logs, so it is ignored, as are ``in: cookie``
+    (no handler support) and a bad name. None leaves the handler on its
+    defaults (a header); a caller who wants query placement sets it in
+    ``auth_config`` themselves.
     """
     location = str(inner.get("in", inner.get("location", ""))).casefold()
     name = inner.get("name")
@@ -144,8 +145,6 @@ def _api_key_placement(inner: dict[str, Any]) -> dict[str, str] | None:
         return None
     if location == "header" and _HEADER_NAME.match(name):
         return {"location": "header", "header_name": name}
-    if location == "query" and _QUERY_PARAM.match(name):
-        return {"location": "query", "query_param": name}
     return None
 
 

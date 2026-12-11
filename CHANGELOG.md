@@ -193,17 +193,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   had no `auth_type` and the SDK dropped the supplied credentials silently,
   sending the request unauthenticated even when the agent card declared HTTP
   Bearer. The auth type the card declares is now carried into the call, and
-  `AgentClient` logs `sdk.credentials_ignored` when credentials are supplied
-  for an agent with no auth type instead of dropping them without a trace. The
+  `AgentClient` logs a `sdk.credentials_ignored` warning when an explicit
+  `credentials` dict is supplied for an agent with no auth type instead of
+  dropping it without a trace; a `credential_provider` skipped for such an
+  agent is logged at debug only. The
   card chooses only the auth type; it cannot supply a token URL or other
   handler configuration (#256).
 - **A2A cards declaring an `apiKey` scheme now authenticate.** The SDK
   registry only knows `api_key`, so an apiKey card plus `{"api_key": ...}`
   failed with "Unknown auth_type: apiKey". Card scheme names are now mapped
   to the registry's (`apiKey` -> `api_key`, any-case `Bearer` -> `bearer`, for
-  0.2 `authentication.schemes` too), and the card's `in`/`name` sets where the
-  key goes (header name or query parameter) when it is a valid header token or
-  query name. Discovered agents report `auth_type="api_key"` instead of
+  0.2 `authentication.schemes` too), and a card's `in: header` with a valid
+  header token sets the header name. A card's `in: query` is ignored and the
+  key stays in a header, so a card cannot put the caller's key into URLs and
+  access logs; a caller can still choose query placement via `auth_config`. Discovered agents report `auth_type="api_key"` instead of
   `"apiKey"`, which affects the `auth_type=` discovery filter.
 
 ## [0.28.1] - 2026-08-09

@@ -147,7 +147,21 @@ class TestIgnoredCredentialsAreReported:
         events = [e for e in logs if e["event"] == "sdk.credentials_ignored"]
         assert len(events) == 1
         assert events[0]["log_level"] == "warning"
+        assert events[0]["agent_fqdn"] == record.fqdn
         assert "secret-value" not in repr(events[0])
+
+    @pytest.mark.asyncio
+    async def test_a_provider_without_an_auth_type_is_debug_only(self):
+        record = _build_agent_record_from_endpoint(ENDPOINT, protocol="a2a")
+        provider = AsyncMock(return_value={"token": "t"})
+        async with AgentClient(config=SDKConfig(caller_id="t")) as client:
+            with structlog.testing.capture_logs() as logs:
+                handler = await client._resolve_auth(record, None, provider)
+
+        assert handler is None
+        provider.assert_not_awaited()
+        assert not [e for e in logs if e["log_level"] == "warning"]
+        assert [e for e in logs if e["event"] == "sdk.credential_provider_skipped"]
 
     @pytest.mark.asyncio
     async def test_an_explicit_none_auth_type_does_not_warn(self):
@@ -285,12 +299,9 @@ class TestApiKeySchemesMapToTheRegistry:
             {"schemes": ["api_key"], "location": "header", "header_name": "X-Agent-Key"},
         )
 
-    def test_openapi_query_scheme(self):
+    def test_openapi_query_scheme_keeps_the_key_in_a_header(self):
         auth = _api_key_card({"type": "apiKey", "in": "query", "name": "key"})
-        assert auth.authentication.sdk_auth() == (
-            "api_key",
-            {"schemes": ["api_key"], "location": "query", "query_param": "key"},
-        )
+        assert auth.authentication.sdk_auth() == ("api_key", {"schemes": ["api_key"]})
 
     def test_proto_style_scheme(self):
         auth = _api_key_card(
