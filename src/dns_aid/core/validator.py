@@ -405,8 +405,8 @@ async def _check_dnssec_with_evidence(fqdn: str) -> tuple[bool, bool]:
                     if ad_flag:
                         logger.debug("DNSSEC validated via TXT", fqdn=fqdn)
                         return True, signed
-            except Exception:
-                pass
+            except Exception as txt_exc:
+                logger.debug("DNSSEC TXT fallback failed", fqdn=fqdn, error=type(txt_exc).__name__)
 
     except Exception as e:
         logger.debug("DNSSEC check failed", fqdn=fqdn, error=str(e))
@@ -583,8 +583,11 @@ async def _check_tls(target: str, port: int) -> TLSDetail:
                             detail.cert_days_remaining = days_remaining
                             if days_remaining < 0:
                                 detail.cert_valid = False
-                        except (ValueError, TypeError):
-                            pass
+                        except (ValueError, TypeError) as exc:
+                            logger.debug(
+                                "Could not parse certificate expiry",
+                                error=type(exc).__name__,
+                            )
         finally:
             writer.close()
             with contextlib.suppress(Exception):
