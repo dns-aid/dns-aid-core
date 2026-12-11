@@ -458,7 +458,7 @@ async def sync_index(
         and ``split_bap_token`` helpers so the indexer agrees with the
         discoverer and SDK on collapse + token extraction semantics.
         """
-        from dns_aid.core.bap import normalize_bap, split_bap_token
+        from dns_aid.core.bap import split_bap_token
 
         primary = primary_records.get(name)
         if not primary:
@@ -476,10 +476,13 @@ async def sync_index(
         # token that is not a protocol (e.g. ``webmcp``) must not become the
         # index entry's protocol: the discoverer cannot parse ``site:webmcp``
         # and drops the entry, losing an agent whose alpn is a real protocol.
-        normalized = normalize_bap(_clean(bap)) if _clean(bap) else None
-        bap_token = split_bap_token(normalized)[0] if normalized else None
+        # Every bap token is tried (``webmcp,mcp`` -> ``mcp``), as in the
+        # discoverer.
+        bap_tokens = [
+            split_bap_token(t.strip())[0] or "" for t in _clean(bap).split(",") if t.strip()
+        ]
         alpn_ids = [a.strip().lower() for a in _clean(alpn).split(",") if a.strip()]
-        candidates = [c for c in (bap_token, *alpn_ids) if c]
+        candidates = [c for c in (*bap_tokens, *alpn_ids) if c]
         modeled = {p.value for p in Protocol}
         for candidate in candidates:
             if candidate.lower() in modeled:
