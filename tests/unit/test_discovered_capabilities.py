@@ -278,3 +278,150 @@ def test_cli_publish_reports_an_invalid_capability_without_a_traceback() -> None
     assert r.exit_code == 1
     assert isinstance(r.exception, SystemExit)
     assert "capabilities" in r.output and "Traceback" not in r.output
+
+
+# --- #344 review: every tier sanitizes before it decides -------------------
+
+
+def _svcb_with_cap_and_txt(txt: str) -> MagicMock:
+    return _resolver(
+        {
+            ("support.orga.test", "SVCB"): [
+                '1 support.orga.test. alpn="mcp" port=443 key65400="https://support.orga.test/cap.json"'
+            ],
+            ("support.orga.test", "TXT"): [f'"capabilities={txt}"'],
+        }
+    )
+
+
+@pytest.mark.asyncio
+async def test_all_invalid_cap_document_does_not_wipe_valid_txt() -> None:
+    from dns_aid.core.cap_fetcher import CapabilityDocument
+
+    doc = CapabilityDocument(capabilities=[PROSE])
+    with (
+        patch(
+            "dns_aid.core.discoverer.dns.asyncresolver.Resolver",
+            return_value=_svcb_with_cap_and_txt("ticket-lookup"),
+        ),
+        patch("dns_aid.core.discoverer.fetch_cap_document", AsyncMock(return_value=doc)),
+    ):
+        agent = await _query_single_agent("orga.test", "support", Protocol.MCP)
+    assert agent is not None
+    assert agent.capabilities == ["ticket-lookup"]
+    assert agent.capability_source == "txt_fallback"
+
+
+@pytest.mark.asyncio
+async def test_all_invalid_card_from_cap_document_does_not_wipe_valid_txt() -> None:
+    """Tier 2: the descriptor parses as an agent card whose skills are all invalid."""
+    from dns_aid.core.cap_fetcher import CapabilityDocument
+
+    raw = {
+        "name": "x",
+        "url": "https://support.orga.test/a2a",
+        "skills": [{"id": PROSE, "name": "x"}],
+    }
+    doc = CapabilityDocument(capabilities=[], raw_data=raw)
+    with (
+        patch(
+            "dns_aid.core.discoverer.dns.asyncresolver.Resolver",
+            return_value=_svcb_with_cap_and_txt("ticket-lookup"),
+        ),
+        patch("dns_aid.core.discoverer.fetch_cap_document", AsyncMock(return_value=doc)),
+    ):
+        agent = await _query_single_agent("orga.test", "support", Protocol.MCP)
+    assert agent is not None
+    assert agent.capabilities == ["ticket-lookup"]
+    assert agent.capability_source == "txt_fallback"
+
+
+@pytest.mark.asyncio
+async def test_all_invalid_txt_is_not_labelled() -> None:
+    with (
+        patch(
+            "dns_aid.core.discoverer.dns.asyncresolver.Resolver",
+            return_value=_svcb_with_cap_and_txt(PROSE),
+        ),
+        patch("dns_aid.core.discoverer.fetch_cap_document", AsyncMock(return_value=None)),
+    ):
+        agent = await _query_single_agent("orga.test", "support", Protocol.MCP)
+    assert agent is not None
+    assert agent.capabilities == []
+    assert agent.capability_source != "txt_fallback"
+
+
+def test_index_only_build_is_not_labelled_when_everything_is_dropped() -> None:
+    from dns_aid.core.discoverer import _http_agent_to_record
+
+    http_agent = HttpIndexAgent(
+        name="chat", fqdn="chat.example.com", capability=Capability(capabilities=[PROSE])
+    )
+    record = _http_agent_to_record(http_agent, "example.com", "chat", Protocol.MCP)
+    assert record.capabilities == []
+    assert record.capability_source == "none"
+
+
+@pytest.mark.parametrize(
+    "lookalike",
+    [
+        "ticket‑lookup",  # non-breaking hyphen
+        "ticket‐lookup",  # Unicode hyphen
+        "v１",  # fullwidth digit one
+        "café",  # non-ASCII letter
+        "a\nb",
+        "tab\there",
+        "zero​width",
+    ],
+)
+def test_only_ascii_identifiers_are_kept(lookalike: str) -> None:
+    assert sanitize_discovered_capabilities([lookalike]) == []
+
+
+def test_surrounding_whitespace_is_stripped_but_not_embedded() -> None:
+    """A trailing newline from a TXT or JSON value is not part of the identifier."""
+    assert sanitize_discovered_capabilities(["ok\n", " ok2 ", "a\nb"]) == ["ok", "ok2"]
+
+
+@pytest.mark.asyncio
+async def test_publish_still_skips_empty_capabilities() -> None:
+    from dns_aid.backends.mock import MockBackend
+    from dns_aid.core.publisher import publish
+
+    result = await publish(
+        name="chat",
+        domain="example.com",
+        protocol="mcp",
+        endpoint="mcp.example.com",
+        capabilities=["a", "", "  "],
+        backend=MockBackend(),
+    )
+    assert result.success
+    assert result.agent.capabilities == ["a"]
+
+
+def test_cli_escapes_markup_in_the_error() -> None:
+    from typer.testing import CliRunner
+
+    from dns_aid.cli.main import app
+
+    r = CliRunner().invoke(
+        app,
+        [
+            "publish",
+            "--name",
+            "chat",
+            "--domain",
+            "example.com",
+            "--endpoint",
+            "mcp.example.com",
+            "--backend",
+            "mock",
+            "--capability",
+            "[bold]x",
+            "--no-update-index",
+        ],
+    )
+    assert r.exit_code == 1
+    assert isinstance(r.exception, SystemExit)  # no MarkupError
+    assert "[bold]x" in r.output

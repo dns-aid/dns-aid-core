@@ -229,6 +229,8 @@ async def publish(
     # discovery-side guard). For an operator that would mean a silent loss
     # with success=True, so refuse them here instead. Case is kept as given.
     for cap in capabilities or []:
+        if isinstance(cap, str) and not cap.strip():
+            continue  # empty entries were always skipped, keep that
         if not isinstance(cap, str) or not CAPABILITY_PATTERN.fullmatch(cap.strip()):
             raise ValidationError(
                 "capabilities",

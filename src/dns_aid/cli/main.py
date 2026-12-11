@@ -337,7 +337,11 @@ def publish(
         )
     except _InputError as exc:
         # Bad input (agent name, target, capabilities, ...): one line, no traceback.
-        error_console.print(f"[red]✗ {exc}[/red]")
+        # The message carries user input; escape it so "[bold]x" can't
+        # restyle the output or raise MarkupError.
+        from rich.markup import escape
+
+        error_console.print(f"[red]✗ {escape(str(exc))}[/red]")
         raise typer.Exit(1) from exc
 
     if result.success:

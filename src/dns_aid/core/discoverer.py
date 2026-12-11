@@ -1166,8 +1166,17 @@ async def _agent_record_from_rdata(
         if cap_doc and cap_doc.metadata:
             cap_metadata = cap_doc.metadata
 
-        if cap_doc and cap_doc.capabilities:
-            capabilities = cap_doc.capabilities
+        # Sanitize before deciding: an all-invalid list must not claim the
+        # source and skip the TXT tier, leaving capabilities=[] (#344 review).
+        doc_caps = (
+            sanitize_discovered_capabilities(
+                cap_doc.capabilities, fqdn=fqdn, source=descriptor_source_label
+            )
+            if cap_doc
+            else []
+        )
+        if doc_caps:
+            capabilities = doc_caps
             capability_source = descriptor_source_label
             # If cap_sha256 was supplied AND the fetcher accepted
             # the bytes (it did not raise CapDigestMismatchError),
@@ -1204,8 +1213,15 @@ async def _agent_record_from_rdata(
 
     # Tier 2: If cap_uri didn't yield capabilities but we parsed an
     # A2A Agent Card from it, extract skills → capabilities now
-    if not capabilities and agent_card and agent_card.skills:
-        capabilities = agent_card.to_capabilities()
+    card_caps = (
+        sanitize_discovered_capabilities(
+            agent_card.to_capabilities(), fqdn=fqdn, source="agent_card"
+        )
+        if not capabilities and agent_card and agent_card.skills
+        else []
+    )
+    if card_caps:
+        capabilities = card_caps
         capability_source = "agent_card"
         logger.debug(
             "Capabilities from A2A Agent Card (cap_uri response)",
@@ -1215,7 +1231,9 @@ async def _agent_record_from_rdata(
 
     # Tier 4: TXT record fallback (lowest priority)
     if not capabilities:
-        capabilities = await _query_capabilities(fqdn)
+        capabilities = sanitize_discovered_capabilities(
+            await _query_capabilities(fqdn), fqdn=fqdn, source="txt"
+        )
         if capabilities:
             capability_source = "txt_fallback"
 
@@ -2194,7 +2212,12 @@ def _http_agent_to_record(
     http_capabilities: list[str] = []
     cap_source: CapabilitySource = "ard_catalog" if is_ard else "none"
     if http_agent.capability and http_agent.capability.capabilities:
-        http_capabilities = http_agent.capability.capabilities
+        # Sanitize before labelling: an all-invalid list must not leave an
+        # empty record marked http_index (#344 review).
+        http_capabilities = sanitize_discovered_capabilities(
+            http_agent.capability.capabilities, agent=http_agent.name, source="http_index"
+        )
+    if http_capabilities:
         if not is_ard:
             cap_source = "http_index"
 

@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dns_aid.core.resolver`. HTTP fetches still use the system resolver.
 ### Changed
 
+- **`publish()` and `dns-aid publish` refuse an invalid capability.** A
+  capability that isn't letters, digits, `-` or `_` (1-64 characters) now raises
+  `ValidationError` (the CLI prints one error line and exits 1) instead of being
+  published as given; empty entries are still skipped. Callers passing free
+  text in `capabilities` need to change it.
 - **The SDK's MCP client now runs on mcp 2.x, and the `mcp` ceiling is raised
   to `<3.0.0`** (#291). On 2.x the client uses `streamable_http_client` with an
   `httpx2.AsyncClient` built by the same telemetry factory, so headers, auth,
