@@ -29,6 +29,7 @@ GOVERNANCE.md @nicknacnic @IngmarVG-IB @iracic82
 MAINTAINERS.md @nicknacnic @IngmarVG-IB @iracic82
 SECURITY.md @nicknacnic @IngmarVG-IB @iracic82
 TRADEMARKS.md @nicknacnic @IngmarVG-IB @iracic82
+CODEOWNERS @nicknacnic @IngmarVG-IB @iracic82
 
 # Python dependency manifests — both maintainers approve so Dependabot pip
 # bumps surface to the same reviewer pair as github-actions bumps in .github/
