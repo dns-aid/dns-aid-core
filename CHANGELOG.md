@@ -78,6 +78,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Discovery no longer relabels a record whose `bap` names an unmodelled
+  protocol.** A record such as `bap=foo alpn="h2"` was labelled with whatever
+  protocol the caller probed, so `discover(protocol=P)` returned it for every
+  `P`. Such a record is now skipped (with a debug log) for filtered and
+  unfiltered discovery, including the HTTP-index path when the index declares
+  a protocol. Behaviour change: these agents no longer appear at all. Records
+  with no `bap` keep the probe fallback, and a modelled `alpn` id still wins
+  over an unknown `bap` (`bap=webmcp alpn="https"` stays `https`). Every
+  comma-separated `bap` token is now tried, so `bap=webmcp,mcp` matches `mcp`;
+  `sync_index` follows the same rule.
 - **`dns-aid discover --require-dnssec` reports a refusal as an error, not a
   traceback.** When the DNSSEC requirement refused one or more agents, the CLI
   let `DNSSECError` propagate, printing a full Python traceback and, with
