@@ -19,6 +19,7 @@ import os
 import shlex
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -627,6 +628,8 @@ async def discover(
 
     elapsed_ms = (time.perf_counter() - start_time) * 1000
 
+    _stamp_discovered_at(agents)
+
     result = DiscoveryResult(
         query=query,
         domain=domain,
@@ -661,6 +664,14 @@ def _rrset_owner(answers: object, queried: str) -> str:
     return str(canonical).rstrip(".") or queried.rstrip(".")
 
 
+@dataclass
+class _DNSProtocolEvidence:
+    """Protocol evidence from the same DNS lookup that built one agent record."""
+
+    protocol_mismatch: bool = False
+    explicit_protocol: Protocol | None = None
+
+
 async def _query_single_agent(
     domain: str,
     name: str,
@@ -668,6 +679,7 @@ async def _query_single_agent(
     *,
     allow_legacy: bool | None = None,
     strict_protocol: bool = False,
+    protocol_evidence: _DNSProtocolEvidence | None = None,
 ) -> AgentRecord | None:
     """Query DNS for one agent record at ``{name}.{domain}``.
 
@@ -682,6 +694,8 @@ async def _query_single_agent(
     to get every protocol at the owner.
 
     See :func:`_query_owner_agents` for the legacy -01 fallback.
+    ``protocol_evidence`` receives the selected record's explicit protocol
+    and distinguishes a strict mismatch from an absent DNS answer.
     """
     records = await _query_owner_agents(
         domain,
@@ -690,6 +704,7 @@ async def _query_single_agent(
         allow_legacy=allow_legacy,
         all_protocols=False,
         strict_protocol=strict_protocol,
+        protocol_evidence=protocol_evidence,
     )
     return records[0] if records else None
 
@@ -702,6 +717,7 @@ async def _query_owner_agents(
     allow_legacy: bool | None = None,
     all_protocols: bool = True,
     strict_protocol: bool = False,
+    protocol_evidence: _DNSProtocolEvidence | None = None,
 ) -> list[AgentRecord]:
     """Query DNS for the agent records at ``{name}.{domain}``.
 
@@ -772,6 +788,17 @@ async def _query_owner_agents(
                 return []
 
         service_rdatas = await _service_mode_rdatas(resolver, answers, fqdn)
+        # RFC 9460 §8: a client MUST ignore an RR whose ``mandatory`` list
+        # names a key it does not implement. This is how a publisher fails
+        # closed, e.g. making ``cap-sha256`` mandatory so a client that would
+        # not check the pin skips the record instead of using it unpinned.
+        # Filter before selection: only that RR is dropped, and protocol /
+        # priority selection never picks a record we would then discard.
+        service_rdatas = [
+            (owner, rdata)
+            for owner, rdata in service_rdatas
+            if not _skip_for_unsupported_mandatory(rdata, fqdn)
+        ]
         if not service_rdatas:
             return []
 
@@ -781,6 +808,8 @@ async def _query_owner_agents(
             all_protocols=all_protocols,
             strict_protocol=strict_protocol,
         )
+        if protocol_evidence is not None:
+            protocol_evidence.protocol_mismatch = not selected
         records: list[AgentRecord] = []
         for owner, rdata in selected:
             record = await _agent_record_from_rdata(
@@ -794,6 +823,8 @@ async def _query_owner_agents(
             )
             if record is not None:
                 records.append(record)
+                if protocol_evidence is not None and not all_protocols:
+                    protocol_evidence.explicit_protocol = _rdata_protocol(rdata)
         return records
     except Exception as e:
         logger.debug("Failed to query agent", fqdn=fqdn, error=str(e))
@@ -1287,6 +1318,56 @@ def _well_known_from_rdata(rdata: Any, fqdn: str, text_value: str | None) -> str
     return None
 
 
+# SvcParamKeys this client implements, for the RFC 9460 §8 mandatory check.
+# ech (5) and dohpath (7) are parsed by dnspython but not acted on, so a record
+# that makes them mandatory is skipped, as the RFC requires.
+_RFC9460_KEY_NAMES: dict[str, str] = {
+    "key0": "mandatory",
+    "key1": "alpn",
+    "key2": "no-default-alpn",
+    "key3": "port",
+    "key4": "ipv4hint",
+    "key5": "ech",
+    "key6": "ipv6hint",
+    "key7": "dohpath",
+}
+_SUPPORTED_MANDATORY_KEYS: frozenset[str] = (
+    frozenset(_RFC9460_KEY_NAMES.values()) - {"ech", "dohpath"}
+) | frozenset(DNS_AID_KEY_MAP)
+
+
+def _unsupported_mandatory_keys(svcb_text: str) -> list[str]:
+    """Keys in the record's ``mandatory`` list that this client does not implement.
+
+    Keys are compared by name; ``keyNNNNN`` forms are mapped to names first
+    (RFC 9460 keys and the DNS-AID keys in ``DNS_AID_KEY_MAP``).
+    """
+    try:
+        parts = shlex.split(svcb_text)
+    except ValueError:
+        return []
+    for part in parts:
+        key, sep, value = part.partition("=")
+        if not sep or key.strip().lower() != "mandatory":
+            continue
+        listed = [k.strip().lower() for k in value.split(",") if k.strip()]
+        names = [_RFC9460_KEY_NAMES.get(k, DNS_AID_KEY_MAP_REVERSE.get(k, k)) for k in listed]
+        return [k for k in names if k not in _SUPPORTED_MANDATORY_KEYS]
+    return []
+
+
+def _skip_for_unsupported_mandatory(rdata: Any, fqdn: str) -> bool:
+    """True (and logged) when ``rdata`` makes a key mandatory that we don't implement."""
+    unsupported = _unsupported_mandatory_keys(str(rdata))
+    if unsupported:
+        logger.warning(
+            "Skipping SVCB record with unsupported mandatory keys",
+            fqdn=fqdn,
+            unsupported_keys=unsupported,
+        )
+    return bool(unsupported)
+
+
 def _parse_svcb_custom_params(svcb_text: str) -> dict[str, str]:
     """Parse DNS-AID custom params from an SVCB record's text rendering.
 
@@ -1687,51 +1768,107 @@ async def _process_http_agent(
         )
         return None
 
-    # Under draft-02 the flat and walkable FQDN shapes don't carry the
-    # agent protocol — it lives in the SVCB `bap`/`alpn` SvcParam. If
-    # _parse_fqdn returned no protocol, use the caller-supplied protocol
-    # filter when present, otherwise try mcp then a2a (the SVCB params
-    # on the discovered record reveal the actual protocol).
-    candidate_protocols: list[Protocol]
+    # Under draft-02 the flat and walkable FQDN shapes don't carry the agent
+    # protocol, and the flat-owner SVCB query is protocol-independent: the
+    # probe only shapes the query and labels a record that names no protocol
+    # itself. The record's bap/alpn is authoritative. The index's declared
+    # protocols are a hint for the probe, never a gate on the DNS lookup:
+    # a caller filter is applied to the DNS-reconciled result (#277).
+    http_only_protocol: Protocol | None
+    require_dns_signal = False
     if fqdn_protocol_str:
         try:
-            candidate_protocols = [Protocol(fqdn_protocol_str.lower())]
+            candidate_protocols = [Protocol(fqdn_protocol_str)]
         except ValueError:
             logger.debug(
-                "Unknown protocol in FQDN",
+                "Unknown protocol in HTTP index FQDN",
                 agent=http_agent.name,
-                fqdn=http_agent.fqdn,
                 protocol=fqdn_protocol_str,
             )
             return None
+        # Apply caller-side protocol filter when the FQDN carries the protocol.
+        if protocol and candidate_protocols[0] != protocol:
+            return None
+        http_only_protocol = candidate_protocols[0]
+    elif http_agent.protocols:
+        declared: list[Protocol] = []
+        for value in http_agent.protocols:
+            if not isinstance(value, str):
+                continue
+            try:
+                declared_protocol = Protocol(value.lower())
+            except ValueError:
+                continue
+            if declared_protocol not in declared:
+                declared.append(declared_protocol)
+        if declared:
+            # A caller's filter selects the DNS record even when the index
+            # omits it. In that case DNS must name the protocol itself: an
+            # unnamed record must not be relabelled against the declaration.
+            probe = protocol if protocol is not None else declared[0]
+            candidate_protocols = [probe]
+            http_only_protocol = probe if protocol is None or protocol in declared else None
+            require_dns_signal = protocol is not None and protocol not in declared
+        else:
+            # Nothing we support is declared. DNS may still name a protocol we
+            # model, so ask it, but keep the result only if the record itself
+            # names one: an unsupported declaration must not become a guessed
+            # MCP agent, from DNS or from HTTP-only data.
+            candidate_protocols = [protocol] if protocol else [Protocol.MCP, Protocol.A2A]
+            http_only_protocol = None
+            require_dns_signal = True
     elif protocol is not None:
         candidate_protocols = [protocol]
+        http_only_protocol = protocol
     else:
         candidate_protocols = [Protocol.MCP, Protocol.A2A]
-
-    # Apply caller-side protocol filter when the FQDN-carried protocol
-    # is known and doesn't match.
-    if fqdn_protocol_str and protocol and candidate_protocols[0] != protocol:
-        return None
+        http_only_protocol = None  # set from the probe that answered, below
 
     agent_protocol = candidate_protocols[0]
     agent = None
     for proto in candidate_protocols:
-        agent = await _query_single_agent(domain, dns_agent_name, proto)
+        evidence = _DNSProtocolEvidence()
+        agent = await _query_single_agent(
+            domain,
+            dns_agent_name,
+            proto,
+            strict_protocol=protocol is not None,
+            protocol_evidence=evidence,
+        )
         if agent:
+            if require_dns_signal and evidence.explicit_protocol is None:
+                logger.debug(
+                    "HTTP index entry requires an explicit DNS protocol",
+                    agent=http_agent.name,
+                    declared=http_agent.protocols,
+                )
+                return None
             agent_protocol = proto
             break
+        if evidence.protocol_mismatch:
+            # DNS answered, but no record matched the requested protocol. Do
+            # not turn a strict mismatch into an HTTP-only matching agent.
+            return None
 
     if agent:
+        # DNS reconciliation may have changed the probe; never return a
+        # different protocol from the one the caller explicitly requested.
+        if protocol is not None and agent.protocol != protocol:
+            return None
         _enrich_from_http_index(agent, http_agent)
         return agent
+
+    if require_dns_signal or (http_agent.protocols and http_only_protocol is None):
+        return None
 
     logger.debug(
         "DNS lookup failed for HTTP index agent, using HTTP data only",
         agent=http_agent.name,
         fqdn=http_agent.fqdn,
     )
-    return _http_agent_to_record(http_agent, domain, dns_agent_name, agent_protocol)
+    return _http_agent_to_record(
+        http_agent, domain, dns_agent_name, http_only_protocol or agent_protocol
+    )
 
 
 # Cap tools/skills lifted from a fetched ARD card onto a record.
@@ -2312,7 +2449,17 @@ async def discover_at_fqdn(
         except ValueError:
             logger.error("Unknown protocol", protocol=protocol_str)
             return None
-    return await _query_single_agent(domain, name, probe)
+    agent = await _query_single_agent(domain, name, probe)
+    if agent is not None:
+        _stamp_discovered_at([agent])
+    return agent
+
+
+def _stamp_discovered_at(agents: list[AgentRecord]) -> None:
+    """Record when discovery returned these agents (SDK freshness check)."""
+    now = time.time()
+    for agent in agents:
+        agent.discovered_at = now
 
 
 def _dns_name_eq(a: str, b: str) -> bool:
