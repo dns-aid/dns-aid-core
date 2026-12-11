@@ -231,6 +231,29 @@ class TestCheckSvcbRecord:
             assert result["valid"] is True
 
     @pytest.mark.asyncio
+    async def test_service_mode_root_target_without_canonical_name_is_the_queried_name(self):
+        """An answer that carries no canonical name falls back to the name queried."""
+        rdata = MagicMock()
+        rdata.target = MagicMock()
+        rdata.target.__str__ = MagicMock(return_value=".")
+        rdata.priority = 1
+        rdata.params = {}
+
+        mock_answers = MagicMock()
+        mock_answers.__iter__ = MagicMock(return_value=iter([rdata]))
+
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as mock_resolver:
+            resolver_instance = MagicMock()
+            resolver_instance.resolve = AsyncMock(return_value=mock_answers)
+            mock_resolver.return_value = resolver_instance
+
+            result = await _check_svcb_record("billing.agents.example.com.")
+
+            assert result is not None
+            assert result["target"] == "billing.agents.example.com"
+            assert result["valid"] is True
+
+    @pytest.mark.asyncio
     async def test_alias_mode_root_target_stays_invalid(self):
         """RFC 9460 §2.5.1: AliasMode TargetName "." means the service is not available."""
         answer = _svcb_answer("site.example.com.", "SVCB", ("site.example.com.", "SVCB", "0 ."))
