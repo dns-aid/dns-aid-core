@@ -78,6 +78,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`dns-aid discover --require-dnssec` reports a refusal as an error, not a
+  traceback.** When the DNSSEC requirement refused one or more agents, the CLI
+  let `DNSSECError` propagate, printing a full Python traceback and, with
+  `--json`, nothing on stdout. It now prints one `DNSSEC validation failed:`
+  line on stderr in text mode, or an `{"error": {"class": "DNSSECError",
+  "message": ...}}` object on stderr with `--json` (the `error` envelope that
+  `dns-aid directory` uses), and exits with code 1.
+  ([#295](https://github.com/dns-aid/dns-aid-core/issues/295))
 - **`dns-aid verify` accepts a ServiceMode TargetName of `.`** (RFC 9460
   §2.5.2: the owner name). `_check_svcb_record` stripped the dot, reported
   the record as invalid with an empty target, and the DANE, endpoint and TLS
