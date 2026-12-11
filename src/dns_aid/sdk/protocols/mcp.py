@@ -17,6 +17,7 @@ track which targets need migration.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import time
@@ -368,6 +369,8 @@ class MCPProtocolHandler(ProtocolHandler):
         except _TIMEOUT_ERRORS + _CONNECT_ERRORS as exc:
             elapsed = (time.perf_counter() - start) * 1000
             return _build_failure_response(exc, elapsed)
+        except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+            raise
         except BaseException as exc:  # noqa: BLE001 - we classify and re-raise via fallback if not transport_mismatch
             # Only a failure before the handshake completed can be a transport
             # mismatch; anything later must not be replayed via the legacy path.

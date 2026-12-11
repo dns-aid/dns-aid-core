@@ -2433,8 +2433,6 @@ async def _fetch_agent_json_auth(host: str, timeout: float = 5.0) -> dict | None
         body = await safe_fetch_bytes(url, max_bytes=100_000, timeout=timeout)
         if body is None:
             return None
-        import json
-
         data = json.loads(body)
         if not isinstance(data, dict):
             return None
@@ -2447,8 +2445,8 @@ async def _fetch_agent_json_auth(host: str, timeout: float = 5.0) -> dict | None
             return auth
     except ResponseTooLargeError:
         logger.warning("agent.json response too large — skipping", host=host)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("agent.json auth fetch failed", host=host, error=type(exc).__name__)
     return None
 
 
