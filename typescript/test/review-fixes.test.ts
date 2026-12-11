@@ -160,16 +160,16 @@ describe("sig payload checks", () => {
     expect(r.status).toBe("verified");
   });
 
-  it("an unsafe well-known value is still covered by the signature check", async () => {
+  it("an unsafe well-known value is dropped, like Python (not fetched, not digested)", async () => {
     const rec = buildAgentRecord({
       name: "a",
       domain: "example.com",
       rdata: presentationToRdata(parseSvcbPresentation('1 mcp.example.com. alpn="mcp" well-known="../etc"')),
       ttl: 60,
     })!;
-    expect(rec.well_known_path).toBe("../etc");
+    expect(rec.well_known_path).toBeNull();
     expect(rec.well_known_url).toBeNull();
-    expect(sigParamsFromRecord(rec)["well-known"]).toBe("../etc");
+    expect(sigParamsFromRecord(rec)["well-known"]).toBeUndefined();
   });
 });
 

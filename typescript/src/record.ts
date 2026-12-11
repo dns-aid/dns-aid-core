@@ -1,7 +1,7 @@
 /** Build an AgentRecord from decoded SVCB rdata (+ optional TXT strings). */
 import { isProtocol, primaryFqdn } from "./names.js";
-import { extractDnsAidParams } from "./svcb/params.js";
-import { decodeAlpn, decodeIpv4Hints, decodeIpv6Hints, decodePort, decodeText, type SvcbRdata } from "./svcb/wire.js";
+import { DNS_AID_KEYS, extractDnsAidParams } from "./svcb/params.js";
+import { decodeAlpn, decodeIpv4Hints, decodeIpv6Hints, decodeMandatory, decodePort, decodeText, type SvcbRdata } from "./svcb/wire.js";
 import type { AgentRecord, DnsAidParams, Protocol } from "./types.js";
 
 /** `bap` grammar from dns-aid-core core/bap.py. Legacy comma-lists collapse to the first token. */
@@ -16,15 +16,53 @@ export function bapProtocol(bap: string | null): string | null {
   return bap ? bap.split("=")[0]! : null;
 }
 
+const WK_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Same rules as Python's validate_well_known_path: 1..128 chars, no URL
+ * control characters, and either one RFC 8615 segment or an absolute path
+ * whose segments are all non-empty, not "." / "..", and of that same class.
+ */
+export function isValidWellKnownPath(v: string): boolean {
+  if (!v || v.length > 128 || /[?#\\%\s]/.test(v)) return false;
+  const segs = v.startsWith("/") ? v.slice(1).split("/") : [v];
+  return segs.length > 0 && segs.every((seg) => WK_SEGMENT.test(seg) && seg !== "." && seg !== "..");
+}
+
 /** well-known: bare filename -> /.well-known/{v}; leading slash -> literal path. */
 export function wellKnownUrl(target: string, v: string): string | null {
-  if (v.startsWith("/")) {
-    if (!v.split("/").every((seg) => seg === "" || /^[A-Za-z0-9._-]+$/.test(seg))) return null;
-    return `https://${target}${v}`;
-  }
-  if (!/^[A-Za-z0-9._-]+$/.test(v)) return null;
-  return `https://${target}/.well-known/${v}`;
+  if (!isValidWellKnownPath(v)) return null;
+  return v.startsWith("/") ? `https://${target}${v}` : `https://${target}/.well-known/${v}`;
 }
+
+/**
+ * Suffixes in a raw `well-known` value (key65409). Accepts the plain UTF-8
+ * string DNS-AID publishes and the draft-mk-dnsop-svcb-well-known-01 list of
+ * 2-octet-length-prefixed entries; the value is read as wk-01 only when the
+ * prefixes walk it exactly (Python core/well_known.decode_well_known).
+ */
+export function decodeWellKnown(v: Uint8Array): string[] {
+  const td = new TextDecoder("utf-8", { fatal: true });
+  const entries: Uint8Array[] = [];
+  let pos = 0;
+  let walks = v.length > 0;
+  while (walks && pos < v.length) {
+    if (pos + 2 > v.length) { walks = false; break; }
+    const len = (v[pos]! << 8) | v[pos + 1]!;
+    pos += 2;
+    if (len === 0 || pos + len > v.length) { walks = false; break; }
+    entries.push(v.subarray(pos, pos + len));
+    pos += len;
+  }
+  try {
+    return (walks ? entries : [v]).map((e) => td.decode(e));
+  } catch {
+    return [];
+  }
+}
+
+/** RFC 9460 §8 keys this client implements: a record that mandates any other is skipped. */
+const SUPPORTED_MANDATORY = new Set<number>([1, 2, 3, 4, 6, ...(Object.values(DNS_AID_KEYS) as number[])]);
 
 export interface BuildRecordInput {
   name: string;
@@ -36,6 +74,8 @@ export interface BuildRecordInput {
   txtStrings?: readonly string[];
   dnssecValidated?: boolean;
   legacyResolved?: boolean;
+  /** Owner name of the RRset the rdata came from (alias target / legacy owner). */
+  owner?: string;
 }
 
 export function svcbParamsAsText(rdata: SvcbRdata): Map<number, string> {
@@ -54,11 +94,17 @@ export function svcbParamsAsText(rdata: SvcbRdata): Map<number, string> {
 export function buildAgentRecord(input: BuildRecordInput): AgentRecord | null {
   const { rdata } = input;
   if (rdata.priority === 0) return null; // AliasMode must be followed by the caller
+  if (rdata.params.has(0) && decodeMandatory(rdata.params.get(0)!).some((k) => !SUPPORTED_MANDATORY.has(k))) {
+    return null; // RFC 9460 §8: MUST ignore an RR mandating a key we don't implement
+  }
   const text = svcbParamsAsText(rdata);
   const p: DnsAidParams = extractDnsAidParams(text);
   const alpn = rdata.params.has(1) ? decodeAlpn(rdata.params.get(1)!) : [];
   const port = rdata.params.has(3) ? decodePort(rdata.params.get(3)!) : 443;
-  const target = rdata.target || primaryFqdn(input.name, input.domain);
+  // RFC 9460 §2.5.2: TargetName "." is the owner of the RRset, which is the
+  // alias target or the legacy name when one was followed, not always the
+  // primary name (Python #330/#336).
+  const target = rdata.target || (input.owner ?? primaryFqdn(input.name, input.domain)).replace(/\.$/, "");
 
   const bap = normalizeBap(p.bap);
   const fromBap = bapProtocol(bap);
@@ -79,7 +125,11 @@ export function buildAgentRecord(input: BuildRecordInput): AgentRecord | null {
 
   const ipv4 = rdata.params.has(4) ? decodeIpv4Hints(rdata.params.get(4)!)[0] ?? null : null;
   const ipv6 = rdata.params.has(6) ? decodeIpv6Hints(rdata.params.get(6)!)[0] ?? null : null;
-  const wkRaw = p["well-known"] || null;
+  // Decode from the raw bytes (both wire formats) and keep the first valid
+  // suffix; an invalid value is dropped, so it is neither fetched nor
+  // covered by the svcb digest (Python _well_known_from_rdata).
+  const wkBytes = rdata.params.get(DNS_AID_KEYS["well-known"]);
+  const wkRaw = wkBytes ? (decodeWellKnown(wkBytes).find(isValidWellKnownPath) ?? null) : null;
   const wk = wkRaw ? wellKnownUrl(target, wkRaw) : null;
 
   return {

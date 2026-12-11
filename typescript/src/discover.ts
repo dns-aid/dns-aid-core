@@ -2,6 +2,7 @@
  * discover(): index walk -> per-agent SVCB (+TXT) -> AgentRecord[]
  * Mirrors dns-aid-core core/discoverer.py discover()/_discover_agents_in_zone.
  */
+import type { UrlGuard } from "./fetch.js";
 import { enrichFromAgentCard } from "./card.js";
 import { indexFqdn, legacyFqdn, normalizeDomain, parseIndex, primaryFqdn, type IndexEntry } from "./names.js";
 import { buildAgentRecord } from "./record.js";
@@ -19,9 +20,19 @@ export interface DiscovererDeps {
   transport: DnsTransport;
   fetch?: typeof fetch;
   jwks?: JwksFetcher;
+  /**
+   * Checks every descriptor URL (agent card, JWKS) before it is fetched.
+   * Default: https only, no private/loopback/link-local IP literals. The
+   * `@dns-aid/core/node` entry also resolves hostnames and blocks private
+   * addresses (nodeUrlGuard).
+   */
+  urlGuard?: UrlGuard;
 }
 
-async function querySvcb(t: DnsTransport, fqdn: string): Promise<{ rrs: SvcbRdata[]; ttl: number; res: DnsResponse } | null> {
+async function querySvcb(
+  t: DnsTransport,
+  fqdn: string,
+): Promise<{ rrs: SvcbRdata[]; ttl: number; res: DnsResponse; owner: string } | null> {
   let res = await t.query(fqdn, RRTYPE.SVCB);
   if (res.rcode === "NXDOMAIN") return null;
   if (res.answers.length === 0) {
@@ -30,16 +41,20 @@ async function querySvcb(t: DnsTransport, fqdn: string): Promise<{ rrs: SvcbRdat
   }
   const rrs: SvcbRdata[] = [];
   let ttl = 0;
+  // The RRset's owner: the queried name, or the CNAME target the resolver
+  // chased to (the name the SVCB answer RRs carry).
+  let owner = fqdn.replace(/\.$/, "");
   for (const a of res.answers) {
     if (a.type !== RRTYPE.SVCB && a.type !== RRTYPE.HTTPS) continue;
     try {
       rrs.push(decodeSvcbRdata(a.rdata));
       ttl = ttl ? Math.min(ttl, a.ttl) : a.ttl;
+      if (a.name) owner = a.name.replace(/\.$/, "");
     } catch {
       /* skip malformed */
     }
   }
-  return rrs.length ? { rrs, ttl, res } : null;
+  return rrs.length ? { rrs, ttl, res, owner } : null;
 }
 
 async function queryTxt(t: DnsTransport, fqdn: string): Promise<string[]> {
@@ -70,8 +85,8 @@ async function resolveAgent(
   }
   if (!got) return [];
 
-  let { rrs, ttl } = got;
-  const ad = got.res.ad;
+  let { rrs, ttl, owner } = got;
+  let ad = got.res.ad;
   // AliasMode: follow target once, keep first ServiceMode rdata.
   const alias = rrs.find((r) => r.priority === 0);
   if (alias && !rrs.some((r) => r.priority > 0)) {
@@ -79,6 +94,10 @@ async function resolveAgent(
     if (!followed) return [];
     rrs = followed.rrs.filter((r) => r.priority > 0);
     ttl = Math.min(ttl || followed.ttl, followed.ttl);
+    owner = followed.owner;
+    // Both answers must validate: a signed alias pointing at an unsigned
+    // target is not DNSSEC-validated (it would otherwise pass requireDnssec).
+    ad = ad && followed.res.ad;
   }
   const txt = await queryTxt(t, fqdn);
   const out: AgentRecord[] = [];
@@ -86,7 +105,7 @@ async function resolveAgent(
     // One malformed rdata (e.g. a port that is not 2 bytes) drops that record only.
     let rec: AgentRecord | null;
     try {
-      rec = buildAgentRecord({ name, domain, rdata: r, ttl, txtStrings: txt, dnssecValidated: ad, legacyResolved: legacy, ...(protocolHint ? { protocolHint } : {}) });
+      rec = buildAgentRecord({ name, domain, rdata: r, ttl, txtStrings: txt, dnssecValidated: ad, legacyResolved: legacy, owner, ...(protocolHint ? { protocolHint } : {}) });
     } catch {
       continue;
     }
@@ -174,12 +193,12 @@ export async function discover(deps: DiscovererDeps, domainIn: string, opts: Dis
   if (opts.enrichEndpoints ?? true) {
     // Enrichment is best-effort: a failure keeps the DNS-only record.
     agents = await mapLimit(agents, CONCURRENCY, (a) =>
-      enrichFromAgentCard(a, fetchImpl, opts.httpTimeoutMs ?? 10_000).catch(() => a),
+      enrichFromAgentCard(a, fetchImpl, opts.httpTimeoutMs ?? 10_000, deps.urlGuard).catch(() => a),
     );
   }
 
   if (opts.verifySignatures) {
-    const jwks = deps.jwks ?? defaultJwksFetcher(fetchImpl);
+    const jwks = deps.jwks ?? defaultJwksFetcher(fetchImpl, opts.httpTimeoutMs ?? 10_000, deps.urlGuard);
     agents = await mapLimit(agents, CONCURRENCY, async (a) => {
       // A verifier error fails closed for this agent only.
       const r = await verifyRecordSignature(a, jwks).catch(() => ({

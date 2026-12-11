@@ -16,9 +16,9 @@
       "default": "./dist/index.js"
     },
     "./node": {
-      "types": "./dist/transport/do53.d.ts",
-      "import": "./dist/transport/do53.js",
-      "default": "./dist/transport/do53.js"
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js",
+      "default": "./dist/node.js"
     }
   },
   "files": [

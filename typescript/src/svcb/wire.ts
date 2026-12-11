@@ -117,6 +117,8 @@ export function decodeAlpn(v: Uint8Array): string[] {
   while (pos < v.length) {
     const len = v[pos]!;
     pos += 1;
+    // RFC 9460 §7.1.1: each alpn-id is 1..255 octets and must fit in the value.
+    if (len === 0 || pos + len > v.length) throw new SvcbDecodeError("bad alpn id length");
     out.push(td.decode(v.subarray(pos, pos + len)));
     pos += len;
   }
@@ -142,12 +144,14 @@ export function encodePort(p: number): Uint8Array {
 }
 
 export function decodeIpv4Hints(v: Uint8Array): string[] {
+  if (v.length === 0 || v.length % 4 !== 0) throw new SvcbDecodeError("ipv4hint length must be a non-zero multiple of 4");
   const out: string[] = [];
   for (let i = 0; i + 4 <= v.length; i += 4) out.push(`${v[i]}.${v[i + 1]}.${v[i + 2]}.${v[i + 3]}`);
   return out;
 }
 
 export function decodeIpv6Hints(v: Uint8Array): string[] {
+  if (v.length === 0 || v.length % 16 !== 0) throw new SvcbDecodeError("ipv6hint length must be a non-zero multiple of 16");
   const out: string[] = [];
   for (let i = 0; i + 16 <= v.length; i += 16) {
     const groups: string[] = [];
@@ -158,6 +162,7 @@ export function decodeIpv6Hints(v: Uint8Array): string[] {
 }
 
 export function decodeMandatory(v: Uint8Array): number[] {
+  if (v.length === 0 || v.length % 2 !== 0) throw new SvcbDecodeError("mandatory length must be a non-zero multiple of 2");
   const out: number[] = [];
   for (let i = 0; i + 2 <= v.length; i += 2) out.push((v[i]! << 8) | v[i + 1]!);
   return out;

@@ -4,6 +4,7 @@
  * Mirrors dns-aid-core core/jwks.py. Uses `jose` so it runs on WebCrypto
  * everywhere (Node >= 20, browsers, Workers, Deno, Bun).
  */
+import { safeFetchJson, type UrlGuard } from "./fetch.js";
 import { compactVerify, importJWK, type JWK } from "jose";
 import { DNS_AID_KEY_NAMES } from "./svcb/params.js";
 import type { AgentRecord, SignatureStatus } from "./types.js";
@@ -79,29 +80,55 @@ export interface JwksFetcher {
   (zone: string): Promise<JWK[]>;
 }
 
-export function defaultJwksFetcher(fetchImpl: typeof fetch = fetch, timeoutMs = 10_000): JwksFetcher {
-  const cache = new Map<string, { at: number; keys: JWK[] }>();
-  return async (zone) => {
-    const hit = cache.get(zone);
-    if (hit && Date.now() - hit.at < 3_600_000) return hit.keys;
-    for (const url of jwksUrls(zone)) {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), timeoutMs);
-      try {
-        const res = await fetchImpl(url, { redirect: "error", signal: ctrl.signal });
-        if (!res.ok) continue;
-        const text = await res.text();
-        if (text.length > 65_536) continue;
-        const keys = (JSON.parse(text) as { keys?: JWK[] }).keys ?? [];
-        cache.set(zone, { at: Date.now(), keys });
-        return keys;
-      } catch {
-        /* try next */
-      } finally {
-        clearTimeout(t);
+// Shared across discover() calls, like Python's module-level _jwks_cache.
+// A fresh fetcher per call refetched the JWKS for every discovery, with no
+// in-flight dedupe and no memory of failures (the bug JWKS_NEGATIVE_TTL fixed).
+const JWKS_CACHE_TTL_MS = 3_600_000; // Python JWKS_CACHE_TTL
+const JWKS_NEGATIVE_TTL_MS = 30_000; // Python JWKS_NEGATIVE_TTL
+const jwksCache = new Map<string, { until: number; keys: JWK[] }>();
+const jwksNegative = new Map<string, number>();
+const jwksInFlight = new Map<string, Promise<JWK[]>>();
+
+/** Drop cached JWKS (tests, key rotation drills). */
+export function clearJwksCache(): void {
+  jwksCache.clear();
+  jwksNegative.clear();
+  jwksInFlight.clear();
+}
+
+export function defaultJwksFetcher(fetchImpl: typeof fetch = fetch, timeoutMs = 10_000, urlGuard?: UrlGuard): JwksFetcher {
+  return async (zoneIn) => {
+    const zone = zoneIn.replace(/\.$/, "").toLowerCase();
+    const now = Date.now();
+    const hit = jwksCache.get(zone);
+    if (hit && now < hit.until) return hit.keys;
+    const neg = jwksNegative.get(zone);
+    if (neg && now < neg) return [];
+    const pending = jwksInFlight.get(zone);
+    if (pending) return pending;
+    const p = (async () => {
+      for (const url of jwksUrls(zone)) {
+        const doc = (await safeFetchJson(url, {
+          fetchImpl,
+          timeoutMs,
+          maxBytes: 65_536,
+          ...(urlGuard ? { urlGuard } : {}),
+        })) as { keys?: unknown } | null;
+        if (doc && Array.isArray(doc.keys)) {
+          const keys = doc.keys as JWK[];
+          jwksCache.set(zone, { until: Date.now() + JWKS_CACHE_TTL_MS, keys });
+          return keys;
+        }
       }
+      jwksNegative.set(zone, Date.now() + JWKS_NEGATIVE_TTL_MS);
+      return [];
+    })();
+    jwksInFlight.set(zone, p);
+    try {
+      return await p;
+    } finally {
+      jwksInFlight.delete(zone);
     }
-    return [];
   };
 }
 

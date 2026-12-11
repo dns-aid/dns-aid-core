@@ -2,6 +2,7 @@
  * HTTP enrichment: agent card (A2A-style) and MCP endpoint resolution.
  * Mirrors dns-aid-core discoverer._apply_agent_card and invoke.resolve_mcp_endpoint.
  */
+import { safeFetchJson, type UrlGuard } from "./fetch.js";
 import type { AgentRecord } from "./types.js";
 
 export interface AgentCard {
@@ -12,20 +13,24 @@ export interface AgentCard {
   auth?: { type?: string };
 }
 
-async function getJson(fetchImpl: typeof fetch, url: string, timeoutMs: number, maxBytes = 262_144): Promise<unknown | null> {
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+/**
+ * The path a descriptor may contribute, or null. DNS says where the agent is;
+ * a card or agent.json only says which path on it. A relative path is used
+ * as-is; an absolute URL contributes its path (and query) only when it names
+ * the same host, and host:port always stay DNS's. Following an off-host URL
+ * would let the document move the session, and the caller's token with it.
+ */
+export function descriptorPath(value: unknown, host: string): string | null {
+  if (typeof value !== "string" || !value) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(value)) return value.startsWith("/") ? value : `/${value}`;
+  let u: URL;
   try {
-    const res = await fetchImpl(url, { signal: ctrl.signal, headers: { accept: "application/json" } });
-    if (!res.ok) return null;
-    const text = await res.text();
-    if (text.length > maxBytes) return null;
-    return JSON.parse(text);
+    u = new URL(value);
   } catch {
     return null;
-  } finally {
-    clearTimeout(t);
   }
+  const same = u.hostname.toLowerCase() === host.toLowerCase().replace(/\.$/, "");
+  return same && /^https?:$/.test(u.protocol) ? `${u.pathname}${u.search}` : null;
 }
 
 export function authTypeFromCard(card: AgentCard): string | null {
@@ -39,37 +44,34 @@ export function authTypeFromCard(card: AgentCard): string | null {
 }
 
 /** Apply `/.well-known/agent-card.json` to a record (endpoint path, auth, capabilities). */
-export async function enrichFromAgentCard(a: AgentRecord, fetchImpl: typeof fetch, timeoutMs: number): Promise<AgentRecord> {
+export async function enrichFromAgentCard(
+  a: AgentRecord,
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+  urlGuard?: UrlGuard,
+): Promise<AgentRecord> {
   if (a.endpoint_override) return a;
-  const card = (await getJson(fetchImpl, `https://${a.target_host}/.well-known/agent-card.json`, timeoutMs)) as AgentCard | null;
+  const card = (await safeFetchJson(`https://${a.target_host}/.well-known/agent-card.json`, {
+    fetchImpl,
+    timeoutMs,
+    maxBytes: 262_144,
+    ...(urlGuard ? { urlGuard } : {}),
+  })) as AgentCard | null;
   if (!card || typeof card !== "object") return a;
   const out: AgentRecord = { ...a };
-  const path = card.metadata?.endpoints?.[a.protocol];
-  if (path && (a.capability_source === null || a.capability_source === "txt_fallback" || a.capability_source === "none")) {
+  // Skills become capabilities whether or not the card names an endpoint
+  // path (Python's _apply_agent_card doesn't tie the two together).
+  if (a.capability_source === null || a.capability_source === "txt_fallback" || a.capability_source === "none") {
     const skills = (card.skills ?? []).map((s) => s.id ?? s.name).filter((x): x is string => Boolean(x));
     if (skills.length) {
       out.capabilities = skills;
       out.capability_source = "agent_card";
     }
   }
-  // DNS says where the agent is; the card only says which path on it. An
-  // absolute URL contributes its path only when it names the SVCB target, and
-  // host:port stay DNS's (Python builds https://{target}:{port}{path} too).
-  // Following an off-host URL would let the card move the agent, and the
-  // caller's credentials with it.
-  let cardPath = typeof path === "string" ? path : null;
-  if (cardPath && /^https?:\/\//i.test(cardPath)) {
-    let u: URL | null = null;
-    try {
-      u = new URL(cardPath);
-    } catch {
-      /* unparseable */
-    }
-    const sameHost = u && u.hostname.toLowerCase() === a.target_host.toLowerCase().replace(/\.$/, "");
-    cardPath = sameHost ? `${u!.pathname}${u!.search}` : null;
-  }
+  // Python builds https://{target}:{port}{path} too.
+  const cardPath = descriptorPath(card.metadata?.endpoints?.[a.protocol], a.target_host);
   if (cardPath) {
-    out.endpoint_override = `https://${a.target_host}:${a.port}${cardPath.startsWith("/") ? cardPath : `/${cardPath}`}`;
+    out.endpoint_override = `https://${a.target_host}:${a.port}${cardPath}`;
     out.endpoint_url = out.endpoint_override;
     out.endpoint_source = "dns_svcb_enriched";
   }
@@ -78,14 +80,25 @@ export async function enrichFromAgentCard(a: AgentRecord, fetchImpl: typeof fetc
 }
 
 /** For `alpn=mcp`: final URL to open a streamable-HTTP session on. */
-export async function resolveMcpEndpoint(a: AgentRecord, fetchImpl: typeof fetch = fetch, timeoutMs = 5000): Promise<string> {
+export async function resolveMcpEndpoint(
+  a: AgentRecord,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 5000,
+  urlGuard?: UrlGuard,
+): Promise<string> {
   const base = a.endpoint_url;
   const u = new URL(base);
   if (u.pathname && u.pathname !== "/") return base;
-  const doc = (await getJson(fetchImpl, `${base.replace(/\/$/, "")}/.well-known/agent.json`, timeoutMs, 102_400)) as
-    | { endpoints?: { mcp?: string } }
-    | null;
-  const mcp = doc?.endpoints?.mcp;
-  if (mcp) return mcp.startsWith("http") ? mcp : `${base.replace(/\/$/, "")}${mcp.startsWith("/") ? "" : "/"}${mcp}`;
-  return `${base.replace(/\/$/, "")}/mcp`;
+  const root = base.replace(/\/$/, "");
+  const doc = (await safeFetchJson(`${root}/.well-known/agent.json`, {
+    fetchImpl,
+    timeoutMs,
+    maxBytes: 102_400,
+    ...(urlGuard ? { urlGuard } : {}),
+  })) as { endpoints?: { mcp?: unknown } } | null;
+  // Same rule as the card: base + path, never an absolute URL to another
+  // host. An agent.json saying https://attacker.net/mcp must not move the
+  // MCP session there (Python's resolve_mcp_endpoint does base + path).
+  const path = descriptorPath(doc?.endpoints?.mcp, u.hostname);
+  return path ? `${root}${path}` : `${root}/mcp`;
 }
