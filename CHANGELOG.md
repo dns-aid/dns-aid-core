@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   URL); `discover()`, `discover_at_fqdn()` and `verify()` take `nameservers=`; the MCP
   tools take `resolver=`, limited to plain IPs on port 53. New public module
   `dns_aid.core.resolver`. HTTP fetches still use the system resolver.
+- **`InvocationSignal.resolved_endpoint` and the `dns_aid.agent.resolved_endpoint`
+  span attribute** report the MCP path `AgentClient.invoke()` resolved at
+  invoke time (from `/.well-known/agent.json` or the `/mcp` convention guess)
+  when it differs from the discovered endpoint, which `agent_endpoint` and
+  `dns_aid.agent.endpoint` keep carrying. HTTPS and A2A never set it. The field
+  is `None` and the attribute is left off when the endpoint was called as-is;
+  the HTTP push payload only includes it when set. `user:pass@` userinfo is
+  stripped as for `dns_aid.agent.endpoint`; query strings are not (#293).
+
 ### Changed
 
 - **The SDK's MCP client now runs on mcp 2.x, and the `mcp` ceiling is raised
@@ -78,6 +87,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`dns-aid verify` reports DNSSEC detail for the agent's own zone, not a
+  parent's.** `_check_dnssec_detail` walked up the name and took the DNSKEY
+  algorithm, NSEC3PARAM and DS records from whichever ancestor answered, so an
+  agent in an unsigned zone under `.com` showed `.com`'s algorithm and a chain
+  depth of 1, and a signed zone using NSEC showed `nsec3_present: true` when
+  its TLD uses NSEC3. It now finds the agent's zone apex (the SOA owner), reads
+  DNSKEY and NSEC3PARAM there only, and counts DS records from that apex up,
+  stopping at the first zone without one. If an SOA query times out or fails,
+  the walk stops there rather than treat the name as inside a zone, so a DNS
+  failure leaves the detail empty instead of reporting a parent zone. An
+  unsigned zone now reports no algorithm, chain depth 0 and no NSEC3.
+  `security_score` does not use these
+  fields and is unchanged.
+  ([#306](https://github.com/dns-aid/dns-aid-core/issues/306))
 - **`dns-aid discover --require-dnssec` reports a refusal as an error, not a
   traceback.** When the DNSSEC requirement refused one or more agents, the CLI
   let `DNSSECError` propagate, printing a full Python traceback and, with
