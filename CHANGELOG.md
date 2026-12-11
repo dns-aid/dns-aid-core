@@ -85,8 +85,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   depth of 1, and a signed zone using NSEC showed `nsec3_present: true` when
   its TLD uses NSEC3. It now finds the agent's zone apex (the SOA owner), reads
   DNSKEY and NSEC3PARAM there only, and counts DS records from that apex up,
-  stopping at the first zone without one. An unsigned zone now reports no
-  algorithm, chain depth 0 and no NSEC3. `security_score` does not use these
+  stopping at the first zone without one. If an SOA query times out or fails,
+  the walk stops there rather than treat the name as inside a zone, so a DNS
+  failure leaves the detail empty instead of reporting a parent zone. An
+  unsigned zone now reports no algorithm, chain depth 0 and no NSEC3.
+  `security_score` does not use these
   fields and is unchanged.
   ([#306](https://github.com/dns-aid/dns-aid-core/issues/306))
 - **`dns-aid discover --require-dnssec` reports a refusal as an error, not a

@@ -8,7 +8,9 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import dns.flags
+import dns.message
 import dns.resolver
+import pytest
 
 from dns_aid.core.models import DNSSECDetail, TLSDetail, VerifyResult
 from dns_aid.core.validator import (
@@ -287,15 +289,23 @@ def _dnskey(algorithm: int) -> MagicMock:
     return answer
 
 
-def _resolver_with(records: dict[tuple[str, str], MagicMock], ad: bool) -> AsyncMock:
-    """A mocked ``resolve`` serving only ``records``; anything else is NoAnswer."""
+def _resolver_with(
+    records: dict[tuple[str, str], MagicMock],
+    ad: bool,
+    failures: dict[tuple[str, str], Exception] | None = None,
+) -> AsyncMock:
+    """A mocked ``resolve`` serving only ``records`` and raising ``failures``;
+    anything else is NoAnswer."""
     svcb = MagicMock()
     svcb.response = MagicMock()
     svcb.response.flags = (dns.flags.AD | dns.flags.QR) if ad else dns.flags.QR
+    failures = failures or {}
 
     async def side_effect(name: str, rdtype: str) -> MagicMock:
         if rdtype == "SVCB":
             return svcb
+        if (name, rdtype) in failures:
+            raise failures[(name, rdtype)]
         if (name, rdtype) in records:
             return records[(name, rdtype)]
         raise dns.resolver.NoAnswer()
@@ -412,6 +422,60 @@ class TestCheckDnssecDetailUsesAgentZone:
 
         assert detail.chain_depth == 1
         assert detail.chain_complete is False
+
+    @pytest.mark.parametrize("failure", ["timeout", "servfail"])
+    async def test_failed_soa_query_at_apex_reports_nothing(self, failure: str) -> None:
+        """If the SOA query at the agent's apex fails, the walk stops there
+        instead of reporting the parent zone's DNSSEC as the agent's."""
+        error: Exception
+        if failure == "timeout":
+            error = dns.resolver.LifetimeTimeout(timeout=5.0, errors=[])
+        else:
+            error = dns.resolver.NoNameservers(
+                request=dns.message.make_query("example.com", "SOA"), errors=[]
+            )
+        records = {
+            ("example.com", "DNSKEY"): _dnskey(13),
+            ("example.com", "DS"): MagicMock(),
+            ("com", "SOA"): MagicMock(),
+            ("com", "DNSKEY"): _dnskey(8),
+            ("com", "NSEC3PARAM"): MagicMock(),
+            ("com", "DS"): MagicMock(),
+        }
+        failures = {("example.com", "SOA"): error}
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
+            resolver_instance = MockResolver.return_value
+            resolver_instance.use_edns = MagicMock()
+            resolver_instance.resolve = _resolver_with(records, ad=True, failures=failures)
+
+            detail = await _check_dnssec_detail("_a._mcp._agents.example.com")
+
+        assert detail.algorithm is None
+        assert detail.nsec3_present is False
+        assert detail.chain_depth == 0
+        assert detail.chain_complete is False
+
+    async def test_chain_stops_where_a_zone_cut_cannot_be_confirmed(self) -> None:
+        """A failed SOA query above the apex ends the count; it is not
+        skipped as if the name were inside a zone."""
+        records = {
+            ("dnsaid.example.com", "SOA"): MagicMock(),
+            ("dnsaid.example.com", "DNSKEY"): _dnskey(13),
+            ("dnsaid.example.com", "DS"): MagicMock(),
+            ("example.com", "DS"): MagicMock(),
+            ("com", "SOA"): MagicMock(),
+            ("com", "DS"): MagicMock(),
+        }
+        failures = {("example.com", "SOA"): dns.resolver.LifetimeTimeout(timeout=5.0, errors=[])}
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
+            resolver_instance = MockResolver.return_value
+            resolver_instance.use_edns = MagicMock()
+            resolver_instance.resolve = _resolver_with(records, ad=True, failures=failures)
+
+            detail = await _check_dnssec_detail("_a._mcp._agents.dnsaid.example.com")
+
+        assert detail.algorithm == "ECDSAP256SHA256"
+        assert detail.chain_depth == 1
 
 
 # =============================================================================

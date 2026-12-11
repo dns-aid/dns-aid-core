@@ -450,12 +450,20 @@ _ALGORITHM_STRENGTH: dict[str, str] = {
 }
 
 
-async def _is_zone_apex(resolver: dns.asyncresolver.Resolver, name: str) -> bool:
-    """Return True if ``name`` owns an SOA record, i.e. is the apex of a zone."""
+async def _is_zone_apex(resolver: dns.asyncresolver.Resolver, name: str) -> bool | None:
+    """
+    Return whether ``name`` owns an SOA record, i.e. is the apex of a zone.
+
+    True if it does. False only when the DNS says so: the name has no SOA
+    (NoAnswer) or does not exist (NXDOMAIN). None when the query failed in
+    any other way (timeout, SERVFAIL), because then the answer is unknown.
+    """
     try:
         await resolver.resolve(name, "SOA")
-    except Exception:
+    except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
         return False
+    except Exception:
+        return None
     return True
 
 
@@ -492,12 +500,17 @@ async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:
         # DNSKEY, NSEC3PARAM and DS describe the agent's own zone, so find its
         # apex first: the closest enclosing name that owns an SOA record.
         # Taking them from whichever ancestor answers first reports a parent
-        # zone's DNSSEC (often the TLD's) as the agent's (#306).
+        # zone's DNSSEC (often the TLD's) as the agent's (#306). If an SOA
+        # query fails, that name may be the apex, so stop and report nothing
+        # rather than walk on and report a parent zone.
         parts = fqdn.rstrip(".").split(".")
         names = [".".join(parts[i:]) for i in range(len(parts))]
         apex_index: int | None = None
         for i, name in enumerate(names):
-            if await _is_zone_apex(resolver, name):
+            is_apex = await _is_zone_apex(resolver, name)
+            if is_apex is None:
+                break
+            if is_apex:
                 apex_index = i
                 break
 
@@ -523,11 +536,17 @@ async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:
             # Names between zone cuts are skipped; the count stops at the first
             # zone with no DS, since an unsigned delegation breaks the chain
             # and a signed zone above it is not part of the agent's chain.
+            # It also stops where a zone cut cannot be confirmed (SOA query
+            # failed), so the depth counts only links that were seen.
             chain_depth = 0
             for i in range(apex_index, len(names)):
                 name = names[i]
-                if i > apex_index and not await _is_zone_apex(resolver, name):
-                    continue
+                if i > apex_index:
+                    is_apex = await _is_zone_apex(resolver, name)
+                    if is_apex is None:
+                        break
+                    if not is_apex:
+                        continue
                 try:
                     await resolver.resolve(name, "DS")
                 except Exception:  # no DS here: the chain ends
