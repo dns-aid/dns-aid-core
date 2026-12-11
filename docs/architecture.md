@@ -102,9 +102,12 @@ The DNS-AID draft defines custom SVCB parameters:
 | `policy` | `policy_uri` | URI to agent policy document |
 | `realm` | `realm` | Multi-tenant scope / authorization realm |
 
-**Note:** AWS Route 53 does not currently support custom SVCB parameter names.
-These must be encoded using the RFC 9460 generic `keyNNNNN` wire format for
-Route 53 compatibility. This is tracked as a known interoperability issue.
+**Note:** AWS Route 53 rejects SVCB parameters it does not recognise, including
+the RFC 9460 generic `keyNNNNN` form (`InvalidChangeBatch: SVCB does not support
+undefined parameters`). On Route 53, dns-aid-core publishes only the standard
+SVCB parameters and moves the custom ones into the agent's TXT record as
+`dnsaid_keyNNNNN=value` (see `supports_private_svcb_keys` in
+`src/dns_aid/backends/base.py`).
 
 ---
 
@@ -122,6 +125,14 @@ card is top-level in 0.3 and moved under `capabilities` in 1.0. Both spellings
 are accepted in each case rather than assuming which a publisher used -- the
 Infoblox `ddi-agent` card declares `protocolVersion: "0.3"` and uses the 1.0
 interface name.
+
+The endpoint comes from the top-level `url` when the card has one (its
+transport is `preferredTransport`, JSONRPC by default) and otherwise from the
+interface list, which is the only place a 1.0 card carries it. DNS-AID speaks
+JSON-RPC, so only a JSONRPC endpoint is used; a card with only gRPC or
+HTTP+JSON interfaces leaves the endpoint DNS or the caller supplied. For an
+agent found through DNS, only the path is taken from the interface, and only
+when its host matches the SVCB target: host and port stay DNS's.
 
 Authentication is taken from the 0.3 `securitySchemes` map when present and the
 0.2 `authentication` object otherwise. `securitySchemes` itself appears in two
@@ -213,6 +224,54 @@ Consumers MUST try the flat form first. Older publishers using the
 legacy `-01` form `_{name}._{protocol}._agents.{domain}` are
 resolvable when consumers set `DNS_AID_LEGACY_01_FALLBACK=1`.
 
+### Resolver Selection
+
+Every DNS lookup in discovery and verification (SVCB, TXT, DNSSEC and DANE checks,
+index and catalog pointer lookups) builds its resolver through
+`core/resolver.py:make_resolver()`. With no override that is a stock
+`dns.asyncresolver.Resolver()` reading `/etc/resolv.conf`, so the AD bit that DNS-AID
+reports is the system resolver's. `discover()`, `discover_at_fqdn()` and `verify()` accept
+`nameservers=`, and the CLI `--resolver` option feeds the same parameter. The
+`@scoped_nameservers` decorator wraps these entry points in `use_nameservers()`, which sets
+a `ContextVar`. Because the value lives in a context variable it follows the tasks the call
+gathers and does not leak between concurrent calls. With an override set, the resolver is
+built with `configure=False`, so `/etc/resolv.conf` is not read.
+
+Accepted nameservers are an IP address, an IP with a port, or an `https://` DoH URL. The
+CLI validates `--resolver` with `parse_nameservers` and exits 64 on bad input. The MCP
+tools (`resolver=`) are stricter because the caller is less trusted than the operator: only
+plain IP addresses on port 53, since a DoH URL would let a tool caller make the server issue
+HTTPS requests to an arbitrary URL and a custom port would let it probe other services.
+HTTP fetches (capability documents, agent cards, JWKS) are not affected and still resolve
+through the system resolver.
+
+### Descriptor Integrity (`cap-sha256`)
+
+A `cap-sha256` SvcParam pins the descriptor a record points to (unpadded base64url
+SHA-256). Discovery (`fetch_cap_document()`) and verification (`check_cap_digest()`)
+apply it the same way, and share the pieces in `core/cap_fetcher.py` and
+`utils/url_safety.py`:
+
+1. Pick the descriptor URL: an `https://` `cap` first, else the `well-known` value on the
+   SVCB target. Verify builds it with `descriptor_url()`, which follows discovery's
+   precedence, and both decode `well-known` from the raw SvcParam with the same helper.
+   For a ServiceMode TargetName of `.` the target is the owner name (RFC 9460 §2.5.2),
+   which is the CNAME target when the query followed one.
+2. Vet the URL with `validate_fetch_url_async()` and fetch it with `safe_fetch_bytes()`,
+   which vets every redirect hop the same way before sending it.
+3. Compare `cap_digest()` of the body with the published value, exactly. Padding or
+   whitespace in the published value is a mismatch.
+
+On a mismatch discovery drops the record (draft-02 §6.1). `verify()` checks every
+ServiceMode record that publishes `cap-sha256`, reports `cap_sha256_status` (`match`,
+`mismatch`, `unverified`, `absent`), withholds the 20 SVCB points and rates the record
+"Poor". A pin that cannot be checked (fetch blocked or failed, no https URL) is
+`unverified` in verify and leaves the record in discovery with
+`cap_sha256_verified=False`; neither changes the score.
+
+`verify()` reports the lowest-SvcPriority record when several are returned, so the
+reported target and port do not depend on answer order.
+
 ### HTTP Index Discovery
 
 ```
@@ -222,6 +281,34 @@ resolvable when consumers set `DNS_AID_LEGACY_01_FALLBACK=1`.
    - Found → endpoint_source = "dns_svcb" (authoritative)
    - Not found → endpoint_source = "http_index_fallback"
 ```
+
+For flat or walkable FQDNs, the HTTP index's `capability.protocols` list is a
+hint for the DNS probe, not a gate on the lookup. The flat-owner SVCB query is
+protocol-independent, and the record's `bap`/`alpn` decides the protocol; the
+probe only labels a record that names none.
+
+- The probe is always the caller's filter when one is supplied, with strict
+  protocol selection even if the index omits that protocol. Without a filter,
+  it is the first supported declaration (declaration order; unknown, empty and
+  non-string values are skipped). A record that names no protocol may use the
+  declared probe, but cannot substantiate a filter absent from the declaration.
+- A caller filter also applies to the DNS-reconciled result. An entry the index
+  declares as `https` whose record says `alpn=mcp` is found by
+  `discover(protocol="mcp")`, as it is by an unfiltered `discover()`.
+- A nonempty list with no supported protocol still gets a DNS lookup, but the
+  agent is kept only when the record itself names a protocol. It is never
+  turned into a guessed MCP agent, and no HTTP-only record is built for it.
+- Protocol evidence comes from the selected ServiceMode record's `bap`/`alpn`
+  in that same lookup, including after AliasMode or legacy resolution. There
+  is no second probe to infer provenance from another record. The selection
+  uses SvcPriority within the matching protocol; endpoint and protocol stay
+  attached to that one record. A DNS answer without a matching protocol does
+  not become an HTTP-only matching agent; the existing fallback on absent
+  DNS answers retains its HTTP index provenance.
+- Entries without a declaration keep the existing caller-filter / MCP-A2A
+  fallback; legacy FQDN protocol labels keep their precedence.
+
+This is HTTP index adapter behavior, not a new DNS wire rule.
 
 ### Future Enhancement: HTTP Index Fallback in DNS Mode
 

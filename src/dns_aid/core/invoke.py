@@ -210,6 +210,17 @@ async def resolve_mcp_endpoint(endpoint: str, *, timeout: float = 5.0) -> str:
     # Try /.well-known/agent.json for the authoritative path
     agent_json_url = f"{base}/.well-known/agent.json"
     try:
+        # The host came from DNS, which the endpoint's publisher controls, so
+        # apply the same SSRF guard every other DNS- or metadata-derived fetch
+        # uses. A blocked URL skips the probe and falls back to the convention.
+        from dns_aid.utils.url_safety import UnsafeURLError, validate_fetch_url_async
+
+        await validate_fetch_url_async(agent_json_url)
+    except UnsafeURLError:
+        logger.debug("resolve_mcp.probe_blocked", url=agent_json_url)
+        return f"{base}{_MCP_CONVENTIONAL_PATH}"
+
+    try:
         async with httpx.AsyncClient(timeout=timeout, verify=True) as client:
             resp = await client.get(agent_json_url)
         if resp.status_code == 200:
@@ -510,7 +521,12 @@ async def resolve_a2a_endpoint(
                 # that isn't publicly reachable via the same proxy/CDN.
                 card = await fetch_agent_card(discovered_endpoint, timeout=5.0)
                 if card:
-                    card_host = urlparse(card.url).hostname if card.url else None
+                    # endpoint_for falls back to supportedInterfaces when the
+                    # card has no top-level url (every A2A 1.0 card). JSONRPC
+                    # only, because the SDK and _invoke_raw_a2a speak JSON-RPC;
+                    # a card with no JSONRPC endpoint keeps the DNS endpoint.
+                    card_url = card.endpoint_for("JSONRPC")
+                    card_host = urlparse(card_url).hostname if card_url else None
                     dns_host = urlparse(discovered_endpoint).hostname
                     use_card_url = card_host == dns_host if card_host else False
                     if not use_card_url and card_host:
@@ -521,7 +537,7 @@ async def resolve_a2a_endpoint(
                         )
 
                     return ResolvedAgent(
-                        endpoint=card.url if use_card_url else discovered_endpoint,
+                        endpoint=card_url if use_card_url else discovered_endpoint,
                         agent_name=card.name,
                         agent_description=card.description,
                         skills=[s.name for s in card.skills],
@@ -547,17 +563,19 @@ async def resolve_a2a_endpoint(
         )
 
     # Path 2: Fetch agent card from the given endpoint for metadata.
-    # Use card.url only if it matches the host we were given.
+    # Use the card's own endpoint only if it matches the host we were given.
     normalized = normalize_endpoint(endpoint)
     try:
         card = await fetch_agent_card(normalized, timeout=5.0)
         if card:
-            card_host = urlparse(card.url).hostname if card.url else None
+            # JSONRPC only, as above: no JSONRPC endpoint keeps the given one.
+            card_url = card.endpoint_for("JSONRPC")
+            card_host = urlparse(card_url).hostname if card_url else None
             given_host = urlparse(normalized).hostname
             use_card_url = card_host == given_host if card_host else False
 
             return ResolvedAgent(
-                endpoint=card.url if use_card_url else normalized,
+                endpoint=card_url if use_card_url else normalized,
                 agent_name=card.name,
                 agent_description=card.description,
                 skills=[s.name for s in card.skills],

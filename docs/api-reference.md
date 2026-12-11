@@ -15,6 +15,8 @@ The DNS-AID specification is defined in the IETF draft: https://datatracker.ietf
   - [publish()](#publish)
   - [discover()](#discover)
   - [verify()](#verify)
+  - [Resolver selection](#resolver-selection)
+  - [Descriptor digest checks](#descriptor-digest-checks)
 - [Domain Control Validation (DCV)](#domain-control-validation-dcv)
   - [dcv.issue()](#dcvissue)
   - [dcv.place()](#dcvplace)
@@ -201,6 +203,7 @@ async def discover(
     text_match: str | None = None,
     require_signed: bool = False,
     require_signature_algorithm: list[str] | None = None,
+    nameservers: str | Sequence[str] | None = None,
 ) -> DiscoveryResult
 ```
 
@@ -218,6 +221,7 @@ async def discover(
 | `enrich_endpoints` | `bool` | No | `True` | Fetch cap docs / agent cards to enrich AgentRecords |
 | `verify_signatures` | `bool` | No | `False` | Fetch JWKS and verify per-agent JWS signatures |
 | `trust_dnssec_pointers` | `bool` | No | `False` | Opt-in. Also follow an off-domain ARD catalog pointer when its pointer record is DNSSEC-validated (AD flag). Off by default — the AD flag is only trustworthy with a validating resolver over a secure path. Exposed on SDK, CLI (`--trust-dnssec-pointers`), and MCP. |
+| `nameservers` | `str \| Sequence[str]` | No | `None` | Recursive resolver(s) for every DNS lookup this call makes, instead of the system resolver (`/etc/resolv.conf`, which is then not read). Accepts an IP address, `IP#port`, `IP:port`, `[v6]:port`, an `https://` DoH URL, a comma-separated string, or a list of these. The AD-flag results (`require_dnssec`, `min_dnssec`, `dnssec_validated`) are this resolver's verdict, so use a validating resolver you trust. Keyword-only. CLI: `--resolver`. See [Resolver selection](#resolver-selection). |
 | `verify_dane` | `bool` | No | `False` | Opt-in. Check each resolved agent endpoint's TLS certificate against its DANE/TLSA record — defense-in-depth on the endpoint that does **not** change the catalog/pointer trust decision. Demoted to `None` unless the agent's DNS response is DNSSEC-validated (DANE without DNSSEC carries no integrity guarantee, RFC 6698 §10.1). Surfaced on `AgentRecord.dane_verified`. SDK / CLI (`--verify-dane`) / MCP. |
 
 **Filter kwargs (v0.19.0+, all keyword-only, all default no-op):**
@@ -262,7 +266,7 @@ not verify signatures, attestation digests, or identity↔publisher alignment).
 #### Raises
 
 - `ValueError` — `text_match` is an empty string, or `require_signature_algorithm`
-  is set without `require_signed=True`.
+  is set without `require_signed=True`, or `nameservers` cannot be parsed.
 - `DNSSECError` — `require_dnssec=True` but a **DNS-plane** agent's response is not
   authenticated (AD flag unset). ARD / HTTP-catalog agents are exempt.
 
@@ -312,7 +316,12 @@ for agent in result.agents:
 Verify DNS-AID records as interpreted by this implementation, with security validation.
 
 ```python
-async def verify(fqdn: str) -> VerifyResult
+async def verify(
+    fqdn: str,
+    *,
+    verify_dane_cert: bool = False,
+    nameservers: str | Sequence[str] | None = None,
+) -> VerifyResult
 ```
 
 #### Parameters
@@ -320,10 +329,18 @@ async def verify(fqdn: str) -> VerifyResult
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `fqdn` | `str` | Yes | Fully qualified domain name (e.g., "chat.example.com") |
+| `verify_dane_cert` | `bool` | No | Connect to the endpoint and match its TLS certificate against the TLSA record. Default `False` (existence check only). |
+| `nameservers` | `str \| Sequence[str]` | No | Resolver override, same forms as `discover()`. `dnssec_valid` is that resolver's AD bit, and `dnssec_note` names the resolver used. |
 
 #### Returns
 
 `VerifyResult` - Contains security validation results and score.
+
+When the name has several SVCB records, `verify()` reports the one with the lowest
+SvcPriority (RFC 9460 §2.4.1), not the first one in the answer. It also checks the
+`cap-sha256` of every ServiceMode record that publishes one against the descriptor
+actually served and reports the result in `cap_sha256_status`. See
+[Descriptor digest checks](#descriptor-digest-checks).
 
 #### Example
 
@@ -336,7 +353,81 @@ print(f"Record exists: {result.record_exists}")
 print(f"DNSSEC valid: {result.dnssec_valid}")
 print(f"Security Score: {result.security_score}/100")
 print(f"Rating: {result.security_rating}")
+print(f"cap-sha256: {result.cap_sha256_status} {result.cap_sha256_note}")
 ```
+
+---
+
+### Resolver selection
+
+`dns_aid.core.resolver` controls which recursive resolver DNS-AID lookups use.
+By default every lookup goes to the system resolver, so the AD bit reported by
+`discover()` and `verify()` is whatever that resolver returns. Pass
+`nameservers=` to `discover()`, `discover_at_fqdn()` or `verify()` to use a
+different one for that call only. The override is held in a context variable, so
+it applies to the tasks the call gathers and does not leak into concurrent calls.
+
+```python
+from dns_aid import discover, verify
+
+result = await discover("example.com", nameservers="10.53.0.3")
+result = await verify("chat.example.com", nameservers=["10.53.0.3", "2001:db8::53"])
+```
+
+Accepted forms: `10.53.0.3`, `2001:db8::53`, `10.53.0.3#5353`, `10.53.0.3:5353`,
+`[2001:db8::53]:5353`, and `https://dns.example/dns-query` (DoH). A bare IPv6 address
+uses port 53. Hostnames are rejected. A bad value raises `ValueError`.
+
+| Function | Description |
+|----------|-------------|
+| `parse_nameserver(value)` | Parse one string into a `dns.nameserver.Nameserver`. Raises `ValueError`. |
+| `parse_nameservers(values)` | Parse a string, a comma-separated string, or a sequence into a list. |
+| `use_nameservers(values)` | Context manager that applies the override to lookups made inside the block. `None` or an empty list keeps the current setting. |
+| `current_nameservers()` | The override in effect as a list of strings (`[]` means the system resolver). |
+| `make_resolver()` | Build the `dns.asyncresolver.Resolver` the core lookups use, honouring the override. |
+| `scoped_nameservers` | Decorator for an async function that takes a `nameservers=` keyword; runs it inside `use_nameservers`. |
+
+HTTP fetches (capability documents, agent cards, JWKS) still resolve their hostnames
+through the system resolver.
+
+---
+
+### Descriptor digest checks
+
+A `cap-sha256` SvcParam pins the descriptor a record points to. Discovery refuses a
+record whose served descriptor does not match (draft-02 §6.1), and `verify()` runs the
+same check so it does not rate such a record as healthy. The helpers live in
+`dns_aid.core.cap_fetcher`:
+
+```python
+from dns_aid.core.cap_fetcher import cap_digest, check_cap_digest, descriptor_url
+
+url = descriptor_url(None, "agent-card.json", "chat.example.com")
+# "https://chat.example.com/.well-known/agent-card.json"
+status, served = await check_cap_digest(url, published_cap_sha256)
+if status == "mismatch":
+    print(f"published {published_cap_sha256}, served {served}")
+```
+
+| Function | Description |
+|----------|-------------|
+| `cap_digest(content)` | The `cap-sha256` form of a digest: unpadded base64url SHA-256 of `content` (bytes). |
+| `descriptor_url(cap_uri, well_known_path, target)` | The URL a pin applies to, with the same precedence as discovery: an `https://` `cap` first, else `well-known` on `target` (a bare RFC 8615 suffix or an absolute origin path). Returns `None` when neither gives an https URL or the `well-known` value fails validation. Raises `ValueError` when it would need `target` and `target` is empty: the caller substitutes the owner name for a TargetName of `.`. |
+| `check_cap_digest(url, expected_sha256, timeout=10.0)` | Fetch `url` through the SSRF-guarded fetcher and return `(status, actual_digest)`. `status` is `"match"`, `"mismatch"` or `"unverified"` (blocked, non-200, too large or a transport error; `actual_digest` is then `None`). Never raises for network errors. |
+
+The comparison is exact, the same as discovery's. A published value with `=` padding or
+leading or trailing whitespace is a mismatch.
+
+For a ServiceMode record with TargetName `.`, the descriptor host is the record's owner
+name (RFC 9460 §2.5.2): the CNAME target when the query followed a CNAME, else the queried
+name. An AliasMode record is never checked; its `.` means "no service" (§2.5.1). The
+`well-known` value is decoded from the raw SvcParam as discovery does, so both the plain
+string and the length-prefixed list form give the same URL.
+
+Redirects are followed (at most 3), and `dns_aid.utils.url_safety.safe_fetch_bytes` runs
+each redirect hop through `validate_fetch_url_async` before sending it. A hop to a
+non-public address or to plain `http` raises `UnsafeURLError`, which `check_cap_digest`
+reports as `"unverified"` and discovery's `fetch_cap_document` treats as a failed fetch.
 
 ---
 
@@ -671,24 +762,30 @@ Result of verifying an agent's DNS records.
 | `dane_valid` | `bool \| None` | DANE/TLSA verified |
 | `endpoint_reachable` | `bool` | Endpoint responds |
 | `endpoint_latency_ms` | `float \| None` | Response time |
+| `cap_sha256_status` | `str \| None` | `cap-sha256` against the descriptor actually served: `"match"`, `"mismatch"`, `"unverified"` (pinned, but the descriptor could not be fetched or has no https URL) or `"absent"` (no record publishes `cap-sha256`). `None` when no SVCB record was found. With several ServiceMode records, any mismatch gives `"mismatch"`, else any unchecked pin gives `"unverified"`. |
+| `cap_sha256_note` | `str` | Detail for `cap_sha256_status`: the descriptor URL, and on a mismatch the published and served digests |
 
 #### Properties
 
 | Property | Type | Description |
 |----------|------|-------------|
 | `security_score` | `int` | Security score (0-100) |
-| `security_rating` | `str` | "Excellent", "Good", "Fair", or "Poor" |
+| `security_rating` | `str` | "Excellent" (85+), "Good" (70+), "Fair" (50+) or "Poor". Always "Poor" on a `cap-sha256` mismatch. |
 
 #### Security Scoring
 
 | Check | Points |
 |-------|--------|
 | Record exists | 20 |
-| SVCB valid | 20 |
+| SVCB valid (withheld on a `cap-sha256` mismatch) | 20 |
 | DNSSEC valid | 30 |
-| DANE valid | 15 |
+| DANE valid (only with DNSSEC valid) | 15 |
 | Endpoint reachable | 15 |
 | **Total** | **100** |
+
+A `cap-sha256` mismatch means discovery refuses the record, so it earns no SVCB points and
+rates "Poor" whatever the score: a record that passes every other check shows
+`80/100 (Poor)`. `"absent"` and `"unverified"` do not change the score.
 
 ---
 
@@ -1133,6 +1230,10 @@ dns-aid discover example.com --use-http-index
 # Verify an agent
 dns-aid verify my-agent.example.com
 
+# Query a chosen recursive resolver instead of the system one
+dns-aid discover example.com --resolver 10.53.0.3
+dns-aid verify my-agent.example.com --resolver https://dns.example/dns-query
+
 # List all agents in a zone
 dns-aid list example.com
 
@@ -1149,6 +1250,22 @@ dns-aid zones
 dns-aid index list example.com           # List agents in domain's index
 dns-aid index sync example.com           # Sync index with actual DNS records
 ```
+
+#### `--resolver` (discover, verify)
+
+`--resolver` (alias `--nameserver`, repeatable) sends the command's DNS lookups to the
+given recursive resolver instead of the one in `/etc/resolv.conf`. It takes an IP address,
+`IP#port`, `IP:port`, `[v6]:port` or an `https://` DoH URL, and a comma-separated list is
+accepted. The DNSSEC results are that resolver's AD bit, so use a validating resolver you
+trust. An invalid value exits with status 64. `verify` prints the resolver and names it in
+`dnssec_note`; `discover --json` adds a `resolver` key only when the option is used.
+
+#### `verify` and `cap-sha256`
+
+When an SVCB record was found, `dns-aid verify` prints a `cap-sha256 matches served
+descriptor` line: a check for `match`, a cross for `mismatch`, and a circle for
+`unverified` or `absent`. The line below it is `cap_sha256_note`. A mismatch rates the
+record "Poor". See [Descriptor digest checks](#descriptor-digest-checks).
 
 ### Agent Communication Commands
 
@@ -1278,13 +1395,22 @@ dns-aid-mcp --transport http --host 0.0.0.0 --port 8000
 | Tool | Description |
 |------|-------------|
 | `publish_agent_to_dns` | Publish an agent to DNS (auto-updates index) |
-| `discover_agents_via_dns` | Discover agents at a domain (supports `use_http_index` param) |
-| `verify_agent_dns` | Verify agent DNS records |
+| `discover_agents_via_dns` | Discover agents at a domain (supports `use_http_index` and `resolver` params) |
+| `verify_agent_dns` | Verify agent DNS records (supports `resolver` param) |
 | `list_published_agents` | List all agents in a zone |
 | `delete_agent_from_dns` | Delete an agent from DNS (auto-updates index) |
 | `list_agent_index` | List agents in domain's index |
 | `sync_agent_index` | Sync index with actual DNS records |
 | `send_a2a_message` | Send a message to an A2A agent. Accepts `domain` + `name` (discover-first) or `endpoint` (direct). |
+
+`discover_agents_via_dns` and `verify_agent_dns` take `resolver: list[str]`, passed to
+`nameservers=`. The MCP layer is stricter than the CLI and SDK: only plain IP addresses on
+port 53 are accepted. DoH URLs and custom ports are rejected with a `validation_error`,
+because a tool caller could otherwise make the server issue HTTPS requests to an arbitrary
+URL or probe arbitrary UDP/TCP ports.
+
+`verify_agent_dns` also returns `cap_sha256_status` and `cap_sha256_note`, with the same
+values as [`VerifyResult`](#verifyresult).
 
 ### Health Endpoints (HTTP Transport)
 
@@ -1643,6 +1769,8 @@ config = SDKConfig(
     directory_api_url=None,          # Base URL for AgentClient.search() and fetch_rankings()
     telemetry_api_url=None,          # Deprecated alias for directory_api_url
     credential_provider_timeout=30.0,  # Max seconds to wait for credential_provider callback (v0.21.0+)
+    verify_freshness_seconds=0,      # Re-resolve records older than this before invoke; 0 = off
+    require_dnssec=False,            # Require DNSSEC on that re-resolution
 )
 
 # Or from environment variables:
@@ -1666,12 +1794,25 @@ config = SDKConfig.from_env()
 | `DNS_AID_SDK_HTTP_PUSH_URL` | None | POST signals to this URL |
 | `DNS_AID_SDK_DIRECTORY_API_URL` | None | Base URL for `AgentClient.search()` + `fetch_rankings()` (v0.19.0+) |
 | `DNS_AID_SDK_TELEMETRY_API_URL` | None | Deprecated alias for `DNS_AID_SDK_DIRECTORY_API_URL` |
+| `DNS_AID_VERIFY_FRESHNESS_SECONDS` | 0 | Re-resolve a record older than this before `invoke()`; 0 disables |
+| `DNS_AID_REQUIRE_DNSSEC` | false | Require a DNSSEC-validated answer on that re-resolution |
 
 Standard OpenTelemetry env vars are also honored: `OTEL_TRACES_SAMPLER`,
 `OTEL_TRACES_SAMPLER_ARG`, `OTEL_PROPAGATORS`, `OTEL_RESOURCE_ATTRIBUTES`,
 `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_EXPORTER_OTLP_ENDPOINT`. See
 [docs/integrations/opentelemetry.md](integrations/opentelemetry.md) for the
 full guide (sampling, propagation, managed-collector auth, failure modes).
+
+**Freshness re-verification.** With `verify_freshness_seconds > 0`, `invoke()`
+re-resolves an agent whose `discovered_at` is older than that many seconds,
+before resolving auth or policy. The call is refused (`status=REFUSED`,
+`error_type="stale_record"`) if the agent is gone, its `target_host`, `port`
+or `cap_sha256` changed, or it no longer passes a check the original record
+passed: a DNSSEC-validated record must re-resolve validated, and a
+DANE-verified one must verify again. Otherwise the call goes to the fresh
+record. `require_dnssec` additionally demands DNSSEC on every re-resolution.
+Records not returned by `discover()` / `discover_at_fqdn()` carry no
+`discovered_at` and are never re-resolved.
 
 The `resolved_directory_url` property returns `directory_api_url` when set, falling
 back to `telemetry_api_url` for backwards compatibility. Using the legacy alias
