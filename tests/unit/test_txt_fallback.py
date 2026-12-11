@@ -13,6 +13,7 @@ import pytest
 from dns_aid.core._txt_fallback import (
     KEY_TARGET,
     KEY_VERSION,
+    MAX_TXT_FALLBACK_BODY_BYTES,
     TXT_FALLBACK_VERSION,
     TxtFallbackRecord,
     build_txt_fallback,
@@ -210,6 +211,40 @@ def test_parse_key_case_insensitive() -> None:
     assert result is not None
     assert result.target == "mcp.example.com"
     assert result.port == 8443
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"v=1 target=good.example.com port=443 target=evil.example.com",
+        b"v=1 target=good.example.com port=443 port=8443",
+        b"v=1 target=good.example.com TARGET=evil.example.com",
+        b"v=1 v=1 target=good.example.com",
+    ],
+)
+def test_parse_duplicate_key_rejects_the_record(body: bytes) -> None:
+    """Last-wins would let an appended field override the first one."""
+    assert parse_txt_fallback([body]) is None
+
+
+def test_parse_duplicate_key_split_across_strings_is_rejected() -> None:
+    """Tooling that appends a second string must not override the first target."""
+    strings = [b"v=1 target=good.example.com ", b"target=evil.example.com"]
+    assert parse_txt_fallback(strings) is None
+
+
+def test_parse_body_over_cap_returns_none() -> None:
+    padding = b"x" * MAX_TXT_FALLBACK_BODY_BYTES
+    assert parse_txt_fallback([b"v=1 target=mcp.example.com note=", padding]) is None
+
+
+def test_parse_body_at_cap_is_accepted() -> None:
+    head = b"v=1 target=mcp.example.com note="
+    body = head + b"x" * (MAX_TXT_FALLBACK_BODY_BYTES - len(head))
+    assert len(body) == MAX_TXT_FALLBACK_BODY_BYTES
+    result = parse_txt_fallback([body])
+    assert result is not None
+    assert result.target == "mcp.example.com"
 
 
 # ---------------------------------------------------------------------------

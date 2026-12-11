@@ -1551,7 +1551,9 @@ async def _try_txt_fallback(
     # to the probe.
     alpn_values = [a.strip().lower() for a in (fallback.alpn or "").split(",") if a.strip()]
     if alpn_values and protocol.value not in alpn_values:
-        logger.warning(
+        # Debug, not warning: under draft-02 the probe is a placeholder, so
+        # this fires on most flat-name lookups.
+        logger.debug(
             "txt_fallback.alpn_mismatch",
             fqdn=fqdn,
             probe_protocol=protocol.value,

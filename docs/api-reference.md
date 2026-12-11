@@ -259,10 +259,42 @@ nested catalogs recurse (depth ≤ 3); registry entries and non-agent artifacts 
 entry's `trustManifest` is preserved on `AgentRecord.trust_manifest` (pass-through — dns-aid does
 not verify signatures, attestation digests, or identity↔publisher alignment).
 
+#### TXT fallback (experimental)
+
 For zones whose authoritative DNS server does not expose SVCB, per-agent
-resolution can fall back to a `v=1` TXT record at the same FQDN when
-`DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1` is set (off by default). The returned
-`AgentRecord` carries `endpoint_source="dns_txt_fallback"`. See
+resolution can fall back to a `v=1` TXT record at the same FQDN. It is off
+by default on both sides and turned on with one environment variable:
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `DNS_AID_EXPERIMENTAL_TXT_FALLBACK` | unset (off) | `1` turns on TXT publish for backends with `supports_svcb=False`, and TXT reads during discovery |
+
+**Publish.** With the flag set, `publish()` on a backend with
+`supports_svcb=False` writes a `v=1 target=... port=...` TXT body built from
+the same `AgentRecord` (default port 443 is omitted), plus the usual metadata
+TXT values (`capabilities=`, `version=` and so on). Other `v=` TXT records at
+the owner, such as SPF or DKIM, are left alone, and an existing `v=1` record
+is replaced. Without the flag, the backend takes the normal SVCB path, as
+before. Backends that can write SVCB never write the TXT form.
+
+**Discover.** TXT is read only after the flat owner and the legacy -01
+owner both return NoAnswer or NXDOMAIN. A SERVFAIL or timeout stops
+discovery instead, so a TXT record can never override or downgrade an SVCB
+one. The record is refused (the agent is skipped) when:
+
+- more than one `v=1` record sits at the owner
+- any key appears twice, for example `target=a ... target=b`
+- the joined body is over 4096 bytes
+- `port=` or an IP hint is malformed, or `target=` is missing
+
+`require_dnssec` applies to the TXT answer, and the descriptor tiers
+(`cap`, `cap-sha256`, well-known, agent card) are shared with the SVCB path,
+including capability sanitizing. The returned `AgentRecord` carries
+`endpoint_source="dns_txt_fallback"`.
+
+In shared zones more parties can usually write TXT than SVCB, and
+`require_dnssec` does not stop a legitimate TXT writer, so keep the flag off
+unless the zone really can't serve SVCB. See
 [architecture.md](architecture.md#svcb--https--txt-fallback-ladder) for
 the resolution ladder and [`docs/rfc/wire-format.abnf`](rfc/wire-format.abnf)
 for the wire grammar.

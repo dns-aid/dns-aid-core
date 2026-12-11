@@ -82,6 +82,10 @@ TXT_FALLBACK_VERSION: str = "1"
 
 # Field-name constants — kept in module scope so tests and downstream code can
 # reference them without string duplication.
+# Cap on the joined body before tokenising. A real record is a few hundred
+# bytes; this matches the size hygiene on the SVCB side.
+MAX_TXT_FALLBACK_BODY_BYTES = 4096
+
 KEY_VERSION = "v"
 KEY_TARGET = "target"
 KEY_PORT = "port"
@@ -161,10 +165,13 @@ def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
     Returns ``None`` when the body cannot be interpreted as a v1 fallback
     record:
 
+    - The joined body is longer than ``MAX_TXT_FALLBACK_BODY_BYTES``
     - Any string is not valid UTF-8
     - ``shlex`` fails to tokenise the body (e.g., unclosed quotes)
     - No ``v=`` field is present
     - ``v`` is anything other than ``"1"``
+    - Any key appears more than once (``target=a ... target=b`` is ambiguous,
+      and refusing it matches the multiple-``v=1`` refusal)
     - The required ``target=`` field is missing or empty
     - ``port=`` is not 1-5 digits in 1..65535 (SVCB would reject it too)
     - ``ipv4hint=`` / ``ipv6hint=`` is not a comma-separated list of IPv4 /
@@ -176,8 +183,12 @@ def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
     Unknown fields are silently dropped; the dataclass only exposes the
     fields this SDK understands.
     """
+    raw = b"".join(strings)
+    if len(raw) > MAX_TXT_FALLBACK_BODY_BYTES:
+        logger.debug("txt_fallback.body_too_long", length=len(raw))
+        return None
     try:
-        body = b"".join(strings).decode("utf-8")
+        body = raw.decode("utf-8")
     except UnicodeDecodeError:
         logger.debug("txt_fallback.invalid_utf8")
         return None
@@ -193,7 +204,13 @@ def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
         if "=" not in tok:
             continue
         key, _, value = tok.partition("=")
-        kv[key.strip().lower()] = value
+        key = key.strip().lower()
+        if key in kv:
+            # Last-wins would let an appended "target=evil" override the
+            # first one. Refuse the whole record instead.
+            logger.debug("txt_fallback.duplicate_key", key=key)
+            return None
+        kv[key] = value
 
     version = kv.get(KEY_VERSION)
     if version is None:

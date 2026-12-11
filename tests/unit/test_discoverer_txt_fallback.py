@@ -231,13 +231,14 @@ async def test_txt_fallback_with_metadata_alongside() -> None:
 
 
 @pytest.mark.asyncio
-async def test_txt_fallback_alpn_mismatch_warns_and_reconciles() -> None:
-    """Parsed alpn= disagrees with the query probe → warn AND reconcile.
+async def test_txt_fallback_alpn_mismatch_logs_debug_and_reconciles() -> None:
+    """Parsed alpn= disagrees with the query probe → log at debug AND reconcile.
 
     draft-02: the flat owner name carries no protocol, so the probe is only
     a placeholder — the record's own signal (bap, then alpn) is stamped onto
     the result via _reconcile_protocol, exactly like the SVCB path. The
-    disagreement is still surfaced as a warning for observability.
+    disagreement is logged at debug: a warning would fire on most flat-name
+    lookups, since the probe is only a placeholder.
     """
     txt = _make_txt_answer(
         [
@@ -257,9 +258,10 @@ async def test_txt_fallback_alpn_mismatch_warns_and_reconciles() -> None:
     # Record signal wins (mirrors the SVCB path's _reconcile_protocol so the
     # JWS binding check payload.alpn == agent.protocol.value holds).
     assert result.protocol == Protocol.A2A
-    # Warning fired with the mismatch event
+    debug_events = [c.args[0] for c in mock_logger.debug.call_args_list if c.args]
     warning_events = [c.args[0] for c in mock_logger.warning.call_args_list if c.args]
-    assert "txt_fallback.alpn_mismatch" in warning_events
+    assert "txt_fallback.alpn_mismatch" in debug_events
+    assert "txt_fallback.alpn_mismatch" not in warning_events
 
 
 @pytest.mark.asyncio
