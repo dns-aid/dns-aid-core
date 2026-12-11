@@ -379,7 +379,9 @@ class TestRootTarget:
             ("transport.example.com.", "SVCB", "0 ."),
             ("transport.example.com.", "SVCB", f'1 h.example.com. alpn="a2a" key65401="{DIGEST}"'),
         )
-        pins = validator._cap_pins(sorted(answer, key=lambda r: r.priority), answer)
+        pins = validator._cap_pins(
+            sorted(answer, key=lambda r: r.priority), "transport.example.com"
+        )
         assert [p["target"] for p in pins] == ["h.example.com"]
 
     @pytest.mark.asyncio
