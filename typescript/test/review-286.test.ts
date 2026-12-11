@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /** Regression tests for the second #286 review (parity with the Python security fixes). */
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";

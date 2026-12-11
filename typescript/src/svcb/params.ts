@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * DNS-AID SvcParamKey registry (RFC 9460 private-use range) and
  * the well-known RFC 9460 keys. Mirrors dns-aid-core models.py DNS_AID_KEY_MAP.

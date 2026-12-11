@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * `sig` SvcParam: compact JWS (ES256 only) over a canonical JSON payload
  * binding the record to {fqdn,target,port,alpn,iat,exp[,svcb]}.

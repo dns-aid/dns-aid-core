@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * Classic DNS over UDP/TCP (Node only). Default transport on Node because
  * enterprise zones (and this laptop's corporate network) are frequently

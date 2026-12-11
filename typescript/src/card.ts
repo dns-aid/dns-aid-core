@@ -1,7 +1,11 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * HTTP enrichment: agent card (A2A-style) and MCP endpoint resolution.
  * Mirrors dns-aid-core discoverer._apply_agent_card and invoke.resolve_mcp_endpoint.
  */
+import { sanitizeCapabilities } from "./capabilities.js";
 import { safeFetchJson, type UrlGuard } from "./fetch.js";
 import type { AgentRecord } from "./types.js";
 
@@ -61,8 +65,10 @@ export async function enrichFromAgentCard(
   const out: AgentRecord = { ...a };
   // Skills become capabilities whether or not the card names an endpoint
   // path (Python's _apply_agent_card doesn't tie the two together).
-  if (a.capability_source === null || a.capability_source === "txt_fallback" || a.capability_source === "none") {
-    const skills = (card.skills ?? []).map((s) => s.id ?? s.name).filter((x): x is string => Boolean(x));
+  // cap_uri and well_known name the operator's declared descriptor, so the
+  // card doesn't override them (Python _apply_agent_card).
+  if (a.capability_source !== "cap_uri" && a.capability_source !== "well_known") {
+    const skills = sanitizeCapabilities((Array.isArray(card.skills) ? card.skills : []).map((s) => s?.id ?? s?.name));
     if (skills.length) {
       out.capabilities = skills;
       out.capability_source = "agent_card";

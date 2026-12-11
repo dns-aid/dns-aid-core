@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * Pluggable DNS transport. Discovery only needs: query a name for a type,
  * get back rdata + TTL + the resolver's AD (Authenticated Data) flag.

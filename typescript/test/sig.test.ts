@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /** End-to-end ES256 sign (jose) -> verifyRecordSignature, mirroring tests/unit/test_jws.py cases. */
 import { describe, expect, it } from "vitest";
 import { CompactSign, exportJWK, generateKeyPair, type JWK } from "jose";

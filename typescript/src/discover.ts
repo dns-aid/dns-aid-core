@@ -1,11 +1,15 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * discover(): index walk -> per-agent SVCB (+TXT) -> AgentRecord[]
  * Mirrors dns-aid-core core/discoverer.py discover()/_discover_agents_in_zone.
  */
 import type { UrlGuard } from "./fetch.js";
+import { applyCapabilityDescriptor } from "./capabilities.js";
 import { enrichFromAgentCard } from "./card.js";
 import { indexFqdn, legacyFqdn, normalizeDomain, parseIndex, primaryFqdn, type IndexEntry } from "./names.js";
-import { buildAgentRecord } from "./record.js";
+import { buildAgentRecord, isLdhHostname, rdataProtocol } from "./record.js";
 import { defaultJwksFetcher, verifyRecordSignature, type JwksFetcher } from "./sig.js";
 import { decodeSvcbRdata, type SvcbRdata } from "./svcb/wire.js";
 import { decodeTxtRdata, RRTYPE, type DnsResponse, type DnsTransport } from "./transport/types.js";
@@ -66,6 +70,38 @@ async function queryTxt(t: DnsTransport, fqdn: string): Promise<string[]> {
   }
 }
 
+/**
+ * Which ServiceMode rdatas at one owner become records (Python
+ * _select_service_rdatas). Candidates go in SvcPriority order; a record that
+ * names no protocol we model (e.g. alpn=h2, no bap) only stands in for the
+ * hint when no record names the hint itself.
+ *
+ * - allProtocols: the lowest-priority record per protocol.
+ * - otherwise: the lowest-priority record for `protocol`, else an unnamed
+ *   one, else the lowest-priority record overall (the caller's protocol
+ *   filter then drops it if it names another protocol).
+ */
+export function selectServiceRdatas(rrs: SvcbRdata[], protocol: Protocol | undefined, allProtocols: boolean): SvcbRdata[] {
+  const ordered = rrs.filter((r) => r.priority > 0).sort((a, b) => a.priority - b.priority);
+  const named = ordered.map((r) => ({ r, proto: rdataProtocol(r) }));
+  const unnamed = named.filter((x) => x.proto === null).map((x) => x.r);
+  if (!allProtocols) {
+    const hit = named.find((x) => x.proto === protocol);
+    if (hit) return [hit.r];
+    return unnamed.length ? [unnamed[0]!] : ordered.slice(0, 1);
+  }
+  const seen = new Set<Protocol>();
+  const picked: SvcbRdata[] = [];
+  for (const { r, proto } of named) {
+    if (proto !== null && !seen.has(proto)) {
+      seen.add(proto);
+      picked.push(r);
+    }
+  }
+  if (unnamed.length && (protocol === undefined || !seen.has(protocol))) picked.push(unnamed[0]!);
+  return picked.sort((a, b) => a.priority - b.priority);
+}
+
 /** Resolve one agent at its primary owner (following one AliasMode hop), else legacy. */
 async function resolveAgent(
   deps: DiscovererDeps,
@@ -73,6 +109,7 @@ async function resolveAgent(
   domain: string,
   protocolHint: Protocol | undefined,
   allowLegacy: boolean,
+  allProtocols: boolean,
 ): Promise<AgentRecord[]> {
   const t = deps.transport;
   let fqdn = primaryFqdn(name, domain);
@@ -87,9 +124,12 @@ async function resolveAgent(
 
   let { rrs, ttl, owner } = got;
   let ad = got.res.ad;
-  // AliasMode: follow target once, keep first ServiceMode rdata.
+  // RFC 9460 §2.4.2: an AliasMode record makes the ServiceMode records beside
+  // it ignored; follow the (first) alias once instead (Python #327).
   const alias = rrs.find((r) => r.priority === 0);
-  if (alias && !rrs.some((r) => r.priority > 0)) {
+  if (alias) {
+    // §2.5.1: an AliasMode TargetName of "." means the service is unavailable.
+    if (!alias.target || !isLdhHostname(alias.target)) return [];
     const followed = await querySvcb(t, alias.target);
     if (!followed) return [];
     rrs = followed.rrs.filter((r) => r.priority > 0);
@@ -101,7 +141,7 @@ async function resolveAgent(
   }
   const txt = await queryTxt(t, fqdn);
   const out: AgentRecord[] = [];
-  for (const r of rrs.filter((r) => r.priority > 0).sort((a, b) => a.priority - b.priority)) {
+  for (const r of selectServiceRdatas(rrs, protocolHint, allProtocols)) {
     // One malformed rdata (e.g. a port that is not 2 bytes) drops that record only.
     let rec: AgentRecord | null;
     try {
@@ -171,7 +211,7 @@ export async function discover(deps: DiscovererDeps, domainIn: string, opts: Dis
     // Placeholder protocol for a record with no usable bap/alpn (e.g. alpn=h2):
     // the caller's filter, else the first protocol the index/probe listed.
     const hint = opts.protocol ?? [...protos][0];
-    return resolveAgentSafe(deps, name, domain, hint, allowLegacy);
+    return resolveAgentSafe(deps, name, domain, hint, allowLegacy, !opts.protocol);
   });
 
   let agents = nested.flat();
@@ -191,9 +231,16 @@ export async function discover(deps: DiscovererDeps, domainIn: string, opts: Dis
   }
 
   if (opts.enrichEndpoints ?? true) {
-    // Enrichment is best-effort: a failure keeps the DNS-only record.
+    const timeout = opts.httpTimeoutMs ?? 10_000;
+    // Descriptor tier first (cap, then well-known). A cap-sha256 mismatch
+    // refuses the record (draft-02 §6.1); any other failure keeps it.
+    const described = await mapLimit(agents, CONCURRENCY, (a) =>
+      applyCapabilityDescriptor(a, fetchImpl, timeout, deps.urlGuard).catch(() => a),
+    );
+    agents = described.filter((a): a is AgentRecord => a !== null);
+    // Agent card enrichment is best-effort: a failure keeps the record.
     agents = await mapLimit(agents, CONCURRENCY, (a) =>
-      enrichFromAgentCard(a, fetchImpl, opts.httpTimeoutMs ?? 10_000, deps.urlGuard).catch(() => a),
+      enrichFromAgentCard(a, fetchImpl, timeout, deps.urlGuard).catch(() => a),
     );
   }
 

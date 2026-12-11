@@ -64,7 +64,16 @@ Reproduced exactly (cited to Python source in the agent survey):
   legacy `_{name}._{proto}._agents.{domain}` only behind `allowLegacy`.
 - Index grammar `agents=name:proto,...`; unknown protocols skipped; `v=dns-aid1` alone = no index.
 - Probe list when no index: chat, assistant, network, data-cleaner, index, multiagent, api, help, support, agent.
-- SVCB -> HTTPS (type 65) retry on empty answer. Alias (priority 0) followed one hop.
+- SVCB -> HTTPS (type 65) retry on empty answer. Alias (priority 0) followed one hop, and its
+  ServiceMode siblings ignored (RFC 9460 §2.4.2, Python #327); alias target `.` = unavailable.
+- One record per protocol per owner by SvcPriority (Python `_select_service_rdatas`).
+- `mandatory`: listed keys present, strictly increasing, no key 0, all implemented (§8).
+- `cap` then `well-known` descriptor fetch with the `cap-sha256` pin (Python #329): mismatch
+  drops the record, `cap_sha256_verified` true only when the pin covered those bytes.
+- Capability sanitizing `[A-Za-z0-9_-]{1,1024}` on every source (Python #344).
+- SSRF: IPv6 literals parsed to bytes with embedded-IPv4 unwrap (mapped, compatible, NAT64
+  /96 and /48, 6to4), same set as Python `_unwrap_embedded_v4`; Node fetch pins the checked
+  address (Python `safe_fetch_bytes`).
 - Params: logical names and `keyNNNNN` interchangeable, last wins, values rejected on `["\\` or control chars or >2048.
 - `bap` grammar and comma-list collapse; protocol from bap, then alpn in {mcp,a2a,https}, then hint.
 - `well-known` bare filename vs leading-slash path.
@@ -76,7 +85,6 @@ Reproduced exactly (cited to Python source in the agent survey):
   skills -> capabilities unless a cap doc already supplied them.
 
 Not yet ported (tracked as v0.2):
-- `cap` document fetch and `cap-sha256` pin check (Python drops the record on mismatch).
 - `verify()` security score, DNSSECDetail chain walk, DANE/TLSA.
 - `/.well-known/agent.json` auth fallback and `use_http_index` / ARD catalog pointers.
 - `_catalog._agents` resolution.
@@ -96,7 +104,7 @@ Not yet ported (tracked as v0.2):
 Week 1 (done in this scaffold): codec, transports, discover, sig, card, conformance tests.
 
 Week 2:
-- `cap` fetch + sha256 pin; `verify()` with the Python scoring rubric.
+- `verify()` with the Python scoring rubric.
 - Cross-implementation conformance: a JSON fixture set (SVCB text -> expected AgentRecord JSON)
   generated from dns-aid-core and consumed by both test suites. Put it in dns-aid-core
   `tests/fixtures/conformance/` so Python stays the oracle.

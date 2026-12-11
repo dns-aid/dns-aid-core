@@ -1055,6 +1055,26 @@ asyncio.run(main())
 ```
 
 
+## Using the TypeScript Library
+
+`@dns-aid/core` (in [`typescript/`](../typescript/README.md)) covers discovery and `sig`
+verification for Node 20.19+, Bun and Deno. Publishing stays in the Python library.
+
+```bash
+npm install @dns-aid/core
+```
+
+```ts
+import { discover } from "@dns-aid/core/node";
+
+const r = await discover("yourdomain.com", { protocol: "mcp" });
+for (const a of r.agents) console.log(a.fqdn, a.endpoint_url, a.dnssec_validated);
+```
+
+The Node entry uses the system resolvers, a URL guard that resolves host names, and a fetch
+that pins the checked address. See the package README for the fetch-safety rules and what
+isn't ported yet.
+
 ## Policy Enforcement via Threat Defense
 
 DNS-AID can compile policy documents into Infoblox Threat Defense named lists,

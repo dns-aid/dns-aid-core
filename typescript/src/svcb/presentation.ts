@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * RFC 9460 §2.1 presentation format, as returned by DoH JSON endpoints and
  * `dig`. Example:

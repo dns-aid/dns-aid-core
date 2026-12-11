@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * DNS over HTTPS, RFC 8484 wire format (application/dns-message).
  * Works on any runtime with fetch: browsers, Cloudflare Workers, Deno, Bun, Node.

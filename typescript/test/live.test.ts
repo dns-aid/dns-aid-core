@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /** Live network tests (DNS_AID_LIVE=1). Uses the system resolver via Do53. */
 import { describe, expect, it } from "vitest";
 import { discover, parseIndex, RRTYPE, decodeTxtRdata, decodeSvcbRdata, decodeAlpn } from "../src/index.js";

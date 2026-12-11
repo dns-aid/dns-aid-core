@@ -1,4 +1,8 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /** Build an AgentRecord from decoded SVCB rdata (+ optional TXT strings). */
+import { sanitizeCapabilities } from "./capabilities.js";
 import { isProtocol, primaryFqdn } from "./names.js";
 import { DNS_AID_KEYS, extractDnsAidParams } from "./svcb/params.js";
 import { decodeAlpn, decodeIpv4Hints, decodeIpv6Hints, decodeMandatory, decodePort, decodeText, type SvcbRdata } from "./svcb/wire.js";
@@ -17,6 +21,33 @@ export function bapProtocol(bap: string | null): string | null {
 }
 
 const WK_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+// LDH plus underscore: legacy -01 owners (`_chat._mcp._agents.example.com`)
+// carry underscores, and a ServiceMode "." target stands for that owner.
+// Underscore can't change how a URL parses; the characters that can
+// (`: / ? # @ [ ] \ %`, space, escapes) are all outside this class.
+const HOST_LABEL = /^[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?$/;
+
+/**
+ * True for a host name made of LDH labels (RFC 1123 §2.1, plus underscore),
+ * at most 253 characters. A TargetName goes straight into
+ * `https://{target}:{port}`, so anything else is refused: `evil:8443/p?`
+ * would otherwise override the record's own port and path, and a bracketed
+ * label would smuggle in an IP literal.
+ */
+export function isLdhHostname(name: string): boolean {
+  const n = name.replace(/\.$/, "");
+  return n.length > 0 && n.length <= 253 && n.split(".").every((l) => HOST_LABEL.test(l));
+}
+
+/** The protocol one SVCB rdata names itself (bap, then alpn), or null. */
+export function rdataProtocol(rdata: SvcbRdata): Protocol | null {
+  const bapBytes = rdata.params.get(DNS_AID_KEYS.bap);
+  const fromBap = bapProtocol(normalizeBap(bapBytes ? decodeText(bapBytes) : undefined));
+  if (fromBap && isProtocol(fromBap)) return fromBap;
+  const alpn = rdata.params.has(1) ? decodeAlpn(rdata.params.get(1)!) : [];
+  return alpn.find(isProtocol) ?? null;
+}
 
 /**
  * Same rules as Python's validate_well_known_path: 1..128 chars, no URL
@@ -61,8 +92,36 @@ export function decodeWellKnown(v: Uint8Array): string[] {
   }
 }
 
-/** RFC 9460 §8 keys this client implements: a record that mandates any other is skipped. */
-const SUPPORTED_MANDATORY = new Set<number>([1, 2, 3, 4, 6, ...(Object.values(DNS_AID_KEYS) as number[])]);
+/**
+ * RFC 9460 §8 keys this client implements: a record that mandates any other
+ * is skipped. connect-class, connect-meta and enroll-uri are carried on the
+ * record but nothing here acts on them, so a record that mandates them is not
+ * one this client can honour.
+ */
+const SUPPORTED_MANDATORY = new Set<number>([
+  1, 2, 3, 4, 6,
+  DNS_AID_KEYS.cap,
+  DNS_AID_KEYS["cap-sha256"],
+  DNS_AID_KEYS.bap,
+  DNS_AID_KEYS.policy,
+  DNS_AID_KEYS.realm,
+  DNS_AID_KEYS.sig,
+  DNS_AID_KEYS["well-known"],
+]);
+
+/**
+ * RFC 9460 §8: the mandatory list must be strictly increasing (so no
+ * duplicates), must not name key 0 itself, every listed key must be present
+ * in the record, and every one must be a key this client implements.
+ */
+export function mandatoryIsSatisfied(rdata: SvcbRdata): boolean {
+  const raw = rdata.params.get(0);
+  if (!raw) return true;
+  const keys = decodeMandatory(raw);
+  return keys.every(
+    (k, i) => k !== 0 && (i === 0 || k > keys[i - 1]!) && rdata.params.has(k) && SUPPORTED_MANDATORY.has(k),
+  );
+}
 
 export interface BuildRecordInput {
   name: string;
@@ -94,9 +153,7 @@ export function svcbParamsAsText(rdata: SvcbRdata): Map<number, string> {
 export function buildAgentRecord(input: BuildRecordInput): AgentRecord | null {
   const { rdata } = input;
   if (rdata.priority === 0) return null; // AliasMode must be followed by the caller
-  if (rdata.params.has(0) && decodeMandatory(rdata.params.get(0)!).some((k) => !SUPPORTED_MANDATORY.has(k))) {
-    return null; // RFC 9460 §8: MUST ignore an RR mandating a key we don't implement
-  }
+  if (!mandatoryIsSatisfied(rdata)) return null; // RFC 9460 §8: MUST ignore the RR
   const text = svcbParamsAsText(rdata);
   const p: DnsAidParams = extractDnsAidParams(text);
   const alpn = rdata.params.has(1) ? decodeAlpn(rdata.params.get(1)!) : [];
@@ -105,6 +162,7 @@ export function buildAgentRecord(input: BuildRecordInput): AgentRecord | null {
   // alias target or the legacy name when one was followed, not always the
   // primary name (Python #330/#336).
   const target = rdata.target || (input.owner ?? primaryFqdn(input.name, input.domain)).replace(/\.$/, "");
+  if (!isLdhHostname(target)) return null;
 
   const bap = normalizeBap(p.bap);
   const fromBap = bapProtocol(bap);
@@ -116,8 +174,8 @@ export function buildAgentRecord(input: BuildRecordInput): AgentRecord | null {
   let capability_source: AgentRecord["capability_source"] = null;
   for (const s of input.txtStrings ?? []) {
     if (s.startsWith("capabilities=")) {
-      capabilities = s.slice("capabilities=".length).split(",").map((x) => x.trim()).filter(Boolean);
-      capability_source = "txt_fallback";
+      capabilities = sanitizeCapabilities(s.slice("capabilities=".length).split(","));
+      capability_source = capabilities.length ? "txt_fallback" : null;
     }
   }
   const version = (input.txtStrings ?? []).find((s) => s.startsWith("version="))?.slice(8) ?? "1.0.0";

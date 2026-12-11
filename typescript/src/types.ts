@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * Public types. Field names mirror dns-aid-core (Python) `AgentRecord`,
  * `DiscoveryResult` and `VerifyResult` so JSON produced by either

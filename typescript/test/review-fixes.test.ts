@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /** Regression tests for the #286 review: Python parity and robustness. */
 import dgram from "node:dgram";
 import dnsPacket from "dns-packet";

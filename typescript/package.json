@@ -58,5 +58,9 @@
     "url": "https://github.com/dns-aid/dns-aid-core.git",
     "directory": "typescript"
   },
-  "homepage": "https://github.com/dns-aid/dns-aid-core/tree/main/typescript"
+  "homepage": "https://github.com/dns-aid/dns-aid-core/tree/main/typescript",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
 }

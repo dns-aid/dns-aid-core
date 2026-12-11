@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * DNS message envelope via dns-packet. We ask dns-packet for the header and
  * section framing only; SVCB/HTTPS rdata it does not understand comes back as

@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /** discover() against an in-memory transport: index walk, alias follow, legacy fallback, AD flag. */
 import { describe, expect, it } from "vitest";
 import { discover, encodeSvcbRdata, parseSvcbPresentation, presentationToRdata, RRTYPE, DnssecError } from "../src/index.js";

@@ -1,3 +1,6 @@
+// Copyright 2024-2026 The DNS-AID Authors
+// SPDX-License-Identifier: Apache-2.0
+
 /**
  * Conformance vectors lifted from dns-aid-core tests:
  *  tests/unit/test_discoverer.py, tests/unit/core/test_svcb_param_coverage.py,
