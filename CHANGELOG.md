@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`SDKConfig.verify_freshness_seconds`** (env `DNS_AID_VERIFY_FRESHNESS_SECONDS`,
+  default 0 = off). `invoke()` re-resolves an agent discovered longer ago than
+  this and refuses the call (`error_type="stale_record"`) if its target, port
+  or `cap-sha256` changed, or if DNSSEC or DANE verification it originally
+  passed no longer holds. `SDKConfig.require_dnssec` (env
+  `DNS_AID_REQUIRE_DNSSEC`) also requires DNSSEC on that re-resolution.
+  `AgentRecord.discovered_at` is set by `discover()` and `discover_at_fqdn()`.
+  From #132 by @nicknacnic.
 - **`--resolver` / `nameservers=` to choose the recursive resolver for `discover` and
   `verify`.** Lookups used `/etc/resolv.conf`, so the reported AD bit was whatever the
   host's resolver said. `dns-aid discover` and `dns-aid verify` take `--resolver`
@@ -16,6 +24,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   URL); `discover()`, `discover_at_fqdn()` and `verify()` take `nameservers=`; the MCP
   tools take `resolver=`, limited to plain IPs on port 53. New public module
   `dns_aid.core.resolver`. HTTP fetches still use the system resolver.
+### Changed
+
+- **The SDK's MCP client now runs on mcp 2.x, and the `mcp` ceiling is raised
+  to `<3.0.0`** (#291). On 2.x the client uses `streamable_http_client` with an
+  `httpx2.AsyncClient` built by the same telemetry factory, so headers, auth,
+  timeouts, cost/TLS capture and trace propagation carry over. Auth handlers
+  are wrapped as `httpx2.Auth`, result fields are read under either spelling
+  (`is_error`/`isError` and so on), and httpx2 timeouts and connect errors map
+  to the same statuses as before. mcp 2.x reports a 405/406 on the handshake
+  as an `MCPError` instead of an `HTTPStatusError`, so the legacy fallback now
+  also keys off the recorded HTTP status. A new `mcp-2x-client` CI job runs the
+  SDK and server tests on 2.x, including round trips against a real 2.x server
+  over SSE and JSON. The lock file stays on 1.x.
+  Two behaviours differ on 2.x: a 404 on the first POST now falls back to the
+  legacy transport, which 1.x did not do, and `follow_redirects=True` is
+  ignored, so cross-origin redirects that 1.x followed are refused.
 
 ### Security
 
@@ -30,7 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pyjwt` to `>=2.15.0` (PYSEC-2026-4140..4152 and PYSEC-2026-4183),
   `urllib3` to `>=2.8.0` (PYSEC-2026-4175/4176/4177) and `certifi` to
   `>=2026.10.19` (PYSEC-2026-4320 / GHSA-6q48-6c7w-9gw2, compromised emSign
-  ECC Root CA - G3). `mcp` stays capped below 2.0.0 for the SDK client path.
+  ECC Root CA - G3).
 - **Bumped `dnspython` floor to `>=2.9.2`** (CVE-2026-128089, fixed in
   2.9.2; also covers CVE-2026-114605 / GHSA-45c3-73f7-pv4m, fixed in 2.9.0).
   A crafted DNS message could make `dns.name.from_wire_parser()` burn
@@ -54,6 +78,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`dns-aid discover --require-dnssec` reports a refusal as an error, not a
+  traceback.** When the DNSSEC requirement refused one or more agents, the CLI
+  let `DNSSECError` propagate, printing a full Python traceback and, with
+  `--json`, nothing on stdout. It now prints one `DNSSEC validation failed:`
+  line on stderr in text mode, or an `{"error": {"class": "DNSSECError",
+  "message": ...}}` object on stderr with `--json` (the `error` envelope that
+  `dns-aid directory` uses), and exits with code 1.
+  ([#295](https://github.com/dns-aid/dns-aid-core/issues/295))
 - **`dns-aid verify` accepts a ServiceMode TargetName of `.`** (RFC 9460
   §2.5.2: the owner name). `_check_svcb_record` stripped the dot, reported
   the record as invalid with an empty target, and the DANE, endpoint and TLS
@@ -127,8 +159,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default filename. On agent records an invalid `well-known` no longer drops
   the whole agent; the record is kept and only its descriptor fetch skipped.
 
+
 ### Fixed
 
+- **SVCB records with unsupported `mandatory` keys are now skipped**
+  (RFC 9460 §8), so a publisher can fail closed, e.g. by making `cap-sha256`
+  mandatory. Only that record is skipped; others in the RRset are still used.
+  A record making `ech` or `dohpath` mandatory is now skipped, since neither
+  is implemented. From #132 by @nicknacnic.
 - Preserve the declared HTTP index protocol for flat and walkable FQDNs during
   discovery, including HTTPS entries without a caller protocol filter (#277).
   The declaration seeds the unfiltered DNS probe; an explicit caller filter
