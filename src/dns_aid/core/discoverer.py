@@ -865,7 +865,6 @@ async def _service_mode_rdatas(resolver: Any, answers: Any, fqdn: str) -> list[t
 
 def _rdata_protocol(rdata: Any) -> Protocol | None:
     """The agent protocol one SVCB rdata names (bap, then alpn), or ``None``."""
-    from dns_aid.core.bap import normalize_bap
 
     alpn_values: list[str] = []
     params = getattr(rdata, "params", None) or {}
@@ -873,8 +872,19 @@ def _rdata_protocol(rdata: Any) -> Protocol | None:
     for _id in getattr(alpn_param, "ids", None) or []:
         with contextlib.suppress(Exception):
             alpn_values.append(_id.decode() if isinstance(_id, (bytes, bytearray)) else str(_id))
-    bap = normalize_bap(_parse_svcb_custom_params(str(rdata)).get("bap"))
-    return _explicit_protocol(bap, alpn_values)
+    return _explicit_protocol(_parse_svcb_custom_params(str(rdata)).get("bap"), alpn_values)
+
+
+def _names_unmodeled_bap(rdata: Any) -> bool:
+    """True when the record's ``bap`` names only protocols we do not model.
+
+    Such a record states its protocol (e.g. ``bap=foo``) and it is not one
+    of ours, so it must not be relabelled with a probe protocol. A record
+    with no ``bap`` at all keeps the probe fallback, and a modeled ``alpn``
+    id still wins over an unknown ``bap`` (see :func:`_explicit_protocol`).
+    """
+    raw_bap = _parse_svcb_custom_params(str(rdata)).get("bap")
+    return bool(_bap_tokens(raw_bap)) and _rdata_protocol(rdata) is None
 
 
 def _select_service_rdatas(
@@ -890,7 +900,10 @@ def _select_service_rdatas(
     stable, so equal priorities keep answer order). A record that names no
     protocol we model (e.g. ``alpn="h2"`` with no bap) is labelled with the
     probe ``protocol`` downstream, so it only stands in for ``protocol``
-    when no record names ``protocol`` itself.
+    when no record names ``protocol`` itself. A record whose ``bap`` is
+    present but names only protocols we do not model (e.g. ``bap=foo`` with
+    ``alpn="h2"``) is never selected: it declared a protocol we cannot
+    speak, so relabelling it with the probe would be a guess.
 
     - ``all_protocols=True``: the lowest-priority record per protocol.
     - ``all_protocols=False``: the lowest-priority record for ``protocol``,
@@ -898,7 +911,12 @@ def _select_service_rdatas(
       ``strict_protocol=True``, otherwise the lowest-priority record overall
       (the caller then sees that record's own protocol).
     """
-    ordered = sorted(rdatas, key=lambda pair: pair[1].priority)
+    foreign = [pair for pair in rdatas if _names_unmodeled_bap(pair[1])]
+    for _owner, rdata in foreign:
+        logger.debug("Skipping SVCB record whose bap names no modeled protocol", rdata=str(rdata))
+    ordered = sorted(
+        (pair for pair in rdatas if pair not in foreign), key=lambda pair: pair[1].priority
+    )
     named = [(pair, _rdata_protocol(pair[1])) for pair in ordered]
     unnamed = [pair for pair, p in named if p is None]
 
@@ -1011,7 +1029,13 @@ async def _agent_record_from_rdata(
     # the agent correctly — otherwise a default-published a2a/https
     # agent (alpn, no bap) is mislabeled with the mcp probe and fails
     # the JWS binding check (payload.alpn == agent.protocol.value).
-    protocol = _reconcile_protocol(probe, bap, alpn_values)
+    if (
+        _bap_tokens(custom_params.get("bap"))
+        and _explicit_protocol(custom_params.get("bap"), alpn_values) is None
+    ):
+        logger.debug("SVCB record's bap names no modeled protocol", fqdn=fqdn, bap=bap)
+        return None
+    protocol = _reconcile_protocol(probe, custom_params.get("bap"), alpn_values)
 
     policy_uri = custom_params.get("policy")
     realm = custom_params.get("realm")
@@ -1466,9 +1490,12 @@ def _reconcile_protocol(
     record's own signal in order: the ``bap`` token (draft §5.1), then each
     ``alpn`` id (dns-aid-core's canonical carrier; a record may list more
     than one). Return the first candidate that names a protocol we model;
-    fall back to ``probe`` when none do — so a malformed bap, an unknown
-    alpn (e.g. raw ``h2`` / ``h3``), or an empty record never raises and
-    never lets an unparseable bap mask a usable alpn. Mirrors the indexer's
+    fall back to ``probe`` when none do — so an unknown alpn (e.g. raw
+    ``h2`` / ``h3``) or an empty record never raises and an unparseable
+    bap never masks a usable alpn. Every comma-separated ``bap`` token is
+    tried, so ``webmcp,mcp`` resolves to ``mcp``. Callers drop records
+    whose ``bap`` names only unmodeled protocols before reaching the
+    ``probe`` fallback (see :func:`_names_unmodeled_bap`). Mirrors the indexer's
     ``bap or alpn`` rule and keeps ``AgentRecord.protocol`` consistent with
     the signed ``alpn`` the JWS binding check compares against.
     """
@@ -1477,12 +1504,7 @@ def _reconcile_protocol(
 
 def _explicit_protocol(bap: str | None, alpn: str | list[str] | None = None) -> Protocol | None:
     """The protocol a record names itself (bap, then alpn), or ``None``."""
-    from dns_aid.core.bap import split_bap_token
-
-    candidates: list[str] = []
-    bap_token = split_bap_token(bap)[0]
-    if bap_token:
-        candidates.append(bap_token)
+    candidates: list[str] = list(_bap_tokens(bap))
     if isinstance(alpn, str):
         candidates.append(alpn)
     elif alpn:
@@ -1495,6 +1517,20 @@ def _explicit_protocol(bap: str | None, alpn: str | list[str] | None = None) -> 
             except ValueError:
                 continue
     return None
+
+
+def _bap_tokens(bap: str | None) -> list[str]:
+    """Protocol tokens of a raw ``bap`` value, versions stripped, in order."""
+    from dns_aid.core.bap import split_bap_token
+
+    if not bap:
+        return []
+    tokens: list[str] = []
+    for part in bap.strip().strip('"').split(","):
+        token = split_bap_token(part)[0]
+        if token and token.strip():
+            tokens.append(token.strip())
+    return tokens
 
 
 def _collect_agent_results(results: list[Any]) -> list[AgentRecord]:
