@@ -931,6 +931,20 @@ class AgentRecord(BaseModel):
         validate_no_underscore_in_target(v, allow_underscore=_underscore_bypass_env_enabled())
         return v
 
+    @field_validator("capabilities", mode="before")
+    @classmethod
+    def _sanitize_capabilities(cls, v: Any) -> list[str]:
+        """Keep identifier-shaped capabilities only (remote values reach LLM context).
+
+        Applies at construction. Post-construction assignments in discovery go
+        through ``sanitize_discovered_capabilities`` at the assignment site; the
+        model deliberately has no ``validate_assignment``, which would turn
+        every typed assignment in discovery into a raise site.
+        """
+        from dns_aid.utils.validation import sanitize_discovered_capabilities
+
+        return sanitize_discovered_capabilities(v)
+
     @field_validator("well_known_path", mode="after")
     @classmethod
     def _enforce_safe_well_known_path_on_agent(cls, v: str | None) -> str | None:

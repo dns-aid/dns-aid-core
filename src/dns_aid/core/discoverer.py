@@ -51,6 +51,7 @@ from dns_aid.core.models import (
     TrustManifest,
 )
 from dns_aid.core.resolver import make_resolver, scoped_nameservers
+from dns_aid.utils.validation import sanitize_discovered_capabilities
 
 logger = structlog.get_logger(__name__)
 
@@ -1707,8 +1708,15 @@ def _enrich_from_http_index(agent: AgentRecord, http_agent: HttpIndexAgent) -> N
         agent.use_cases.append(f"modality:{http_agent.capability.modality}")
 
     # Merge HTTP index capabilities (only if agent has none from higher-priority source)
-    if not agent.capabilities and http_agent.capability and http_agent.capability.capabilities:
-        agent.capabilities = http_agent.capability.capabilities
+    index_caps = (
+        sanitize_discovered_capabilities(
+            http_agent.capability.capabilities, agent=agent.name, source="http_index"
+        )
+        if http_agent.capability
+        else []
+    )
+    if not agent.capabilities and index_caps:
+        agent.capabilities = index_caps
         agent.capability_source = (
             "ard_catalog" if http_agent.source_format == "ard" else "http_index"
         )
@@ -1929,8 +1937,11 @@ async def _apply_ard_card(record: AgentRecord, http_agent: HttpIndexAgent) -> No
         record.agent_card = card
         if isinstance(card.url, str) and card.url.startswith("https://"):
             _set_endpoint(card.url)
-        if card.skills:
-            record.capabilities = card.to_capabilities()[:_MAX_ARD_CARD_CAPABILITIES]
+        card_caps = sanitize_discovered_capabilities(
+            card.to_capabilities(), agent=record.name, source="ard_card"
+        )[:_MAX_ARD_CARD_CAPABILITIES]
+        if card_caps:
+            record.capabilities = card_caps
             record.capability_source = "agent_card"
         if card.authentication and card.authentication.schemes:
             record.auth_type = card.authentication.schemes[0]
@@ -1943,7 +1954,9 @@ async def _apply_ard_card(record: AgentRecord, http_agent: HttpIndexAgent) -> No
         tools = raw.get("tools")
         if isinstance(tools, list) and tools:
             names = [t.get("name") if isinstance(t, dict) else t for t in tools]
-            names = [str(n) for n in names if n][:_MAX_ARD_CARD_CAPABILITIES]
+            names = sanitize_discovered_capabilities(
+                [n for n in names if n], agent=record.name, source="ard_card_tools"
+            )[:_MAX_ARD_CARD_CAPABILITIES]
             if names:
                 record.capabilities = names
                 record.capability_source = "agent_card"
@@ -2221,8 +2234,17 @@ def _apply_agent_card(agent: AgentRecord, card: A2AAgentCard) -> None:
     # descriptor source. Overwriting them with "agent_card" here would
     # erase the fact that the operator declared a specific fetch path —
     # downstream consumers use capability_source for trust/audit calls.
-    if card.skills and agent.capability_source not in ("cap_uri", "well_known"):
-        agent.capabilities = card.to_capabilities()
+    # Sanitize before the gate: assigning an all-invalid skill list would
+    # replace valid TXT / index capabilities with [] and relabel the source.
+    card_caps = (
+        sanitize_discovered_capabilities(
+            card.to_capabilities(), agent=agent.name, source="agent_card"
+        )
+        if card.skills and agent.capability_source not in ("cap_uri", "well_known")
+        else []
+    )
+    if card_caps:
+        agent.capabilities = card_caps
         agent.capability_source = "agent_card"
         logger.debug(
             "Capabilities from A2A Agent Card skills",
