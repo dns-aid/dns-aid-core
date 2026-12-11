@@ -8,12 +8,16 @@ import pytest
 from dns_aid.backends.mock import MockBackend
 from dns_aid.core.indexer import (
     INDEX_RECORD_NAME,
+    TXT_STRING_MAX_OCTETS,
     IndexEntry,
     IndexResult,
     delete_index,
     format_index_txt,
+    format_index_txt_values,
     parse_index_txt,
+    parse_index_txt_strings,
     read_index,
+    read_index_via_dns,
     sync_index,
     update_index,
 )
@@ -991,3 +995,97 @@ class TestSyncIndexProtocolFromValues:
         result = await sync_index("example.com", backend)
 
         assert result.entries == [IndexEntry(name="agent", protocol="h2")]
+
+
+class TestIndexTxtCharacterStringLimit:
+    """The index TXT must fit 255-octet character-strings and read back whole."""
+
+    @staticmethod
+    def _entries(n: int) -> list[IndexEntry]:
+        return [IndexEntry(name=f"agent-{i:03d}", protocol="mcp") for i in range(n)]
+
+    def test_round_trip_many_agents(self):
+        original = self._entries(40)
+        values = format_index_txt_values(original)
+        assert len(values) > 1
+        assert all(len(v.encode("utf-8")) <= TXT_STRING_MAX_OCTETS for v in values)
+        assert all(v.startswith("agents=") for v in values)
+        assert set(parse_index_txt_strings(values)) == set(original)
+
+    def test_reassembles_split_at_arbitrary_offset(self):
+        original = self._entries(30)
+        whole = format_index_txt(original)
+        pieces = [whole[i : i + 100] for i in range(0, len(whole), 100)]
+        assert set(parse_index_txt_strings(pieces)) == set(original)
+
+    def test_boundary_255_is_one_string_256_splits(self):
+        prefix = len("agents=")
+        # One entry "x...:mcp" sized so the whole value is exactly 255 octets.
+        name255 = "a" * (255 - prefix - len(":mcp"))
+        assert format_index_txt_values([IndexEntry(name255, "mcp")]) == [f"agents={name255}:mcp"]
+
+        # Two entries totalling exactly 255 stay together; one more octet splits.
+        first = IndexEntry("b" * 100, "mcp")
+        rest = 255 - prefix - len(str(first)) - 1 - len(":mcp")
+        fits = IndexEntry("c" * rest, "mcp")
+        assert len(format_index_txt_values([first, fits])) == 1
+        assert len(format_index_txt_values([first, fits])[0].encode()) == 255
+        over = IndexEntry("c" * (rest + 1), "mcp")
+        values = format_index_txt_values([first, over])
+        assert len(values) == 2
+        assert set(parse_index_txt_strings(values)) == {first, over}
+
+    def test_entry_longer_than_a_string_raises(self):
+        with pytest.raises(ValueError):
+            format_index_txt_values([IndexEntry("a" * 249, "mcp")])
+
+    def test_multibyte_never_split(self):
+        entries = [IndexEntry(name=f"é{i:02d}" * 10, protocol="mcp") for i in range(20)]
+        for v in format_index_txt_values(entries):
+            assert len(v.encode("utf-8")) <= TXT_STRING_MAX_OCTETS
+            v.encode("utf-8").decode("utf-8")
+        assert set(parse_index_txt_strings(format_index_txt_values(entries))) == set(entries)
+
+    async def test_dns_read_joins_multi_string_rdata(self):
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        original = self._entries(30)
+        whole = format_index_txt(original).encode()
+        rdata = MagicMock()
+        # Provider-style split at 255 octets, not at entry boundaries.
+        rdata.strings = [whole[i : i + 255] for i in range(0, len(whole), 255)]
+        assert len(rdata.strings) > 1
+        resolver = MagicMock()
+        resolver.resolve = AsyncMock(return_value=[rdata])
+        with patch("dns_aid.core.indexer.make_resolver", return_value=resolver):
+            entries = await read_index_via_dns("example.com")
+        assert set(entries) == set(original)
+
+    async def test_dns_read_merges_multiple_rrs(self):
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        original = self._entries(30)
+        rdatas = []
+        for v in format_index_txt_values(original):
+            r = MagicMock()
+            r.strings = [v.encode()]
+            rdatas.append(r)
+        resolver = MagicMock()
+        resolver.resolve = AsyncMock(return_value=list(reversed(rdatas)))
+        with patch("dns_aid.core.indexer.make_resolver", return_value=resolver):
+            entries = await read_index_via_dns("example.com")
+        assert set(entries) == set(original)
+
+    async def test_backend_round_trip_many_agents(self, mock_backend: MockBackend):
+        original = self._entries(35)
+        result = await update_index("example.com", mock_backend, add=original)
+        assert result.success
+        assert set(await read_index("example.com", mock_backend)) == set(original)
+
+    async def test_backend_presentation_form_value(self, mock_backend: MockBackend):
+        original = self._entries(30)
+        presentation = " ".join(f'"{v}"' for v in format_index_txt_values(original))
+        await mock_backend.create_txt_record(
+            zone="example.com", name=INDEX_RECORD_NAME, values=[presentation], ttl=3600
+        )
+        assert set(await read_index("example.com", mock_backend)) == set(original)
