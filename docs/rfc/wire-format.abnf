@@ -339,8 +339,9 @@ escaped          = "\" (DQUOTE / "\")   ; inside quotes: \" and \\ only
 ; ; hand keeps the SP between tokens inside the strings.
 ; ;
 ; ; Multiple TXT RRs with v=1 at the same FQDN are not permitted in
-; ; this version; consumers that observe more than one SHOULD log a
-; ; warning and use the first.
+; ; this version; consumers that observe more than one MUST refuse
+; ; the owner (and SHOULD log a warning) rather than pick one, since
+; ; "the first" would depend on RRset order.
 ; ;
 ; ; Unknown fields are silently ignored by v=1 parsers (forward-
 ; ; compatibility with future field additions).

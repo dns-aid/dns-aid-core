@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import structlog
 
+from dns_aid.backends._ownership import txt_presentation
 from dns_aid.backends.base import DNSBackend
 from dns_aid.utils.google_auth import get_google_access_token
 
@@ -204,7 +205,9 @@ class CloudDNSBackend(DNSBackend):
         values: list[str],
         ttl: int = 3600,
     ) -> str:
-        quoted_values = [value if value.startswith('"') else f'"{value}"' for value in values]
+        quoted_values = [
+            value if value.startswith('"') else txt_presentation(value) for value in values
+        ]
         return await self._change_record_set(zone, name, "TXT", ttl, quoted_values)
 
     async def delete_record(self, zone: str, name: str, record_type: str) -> bool:

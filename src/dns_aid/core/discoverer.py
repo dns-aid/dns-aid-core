@@ -771,36 +771,41 @@ async def _query_owner_agents(
         try:
             answers = await _try(fqdn)
         except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-            # Last-resort tier at the flat owner name: TXT-encoded fallback
-            # for DNS providers that can't serve SVCB. Returns a complete
-            # AgentRecord when a v=1 fallback record is present; None when
-            # only metadata TXT (or nothing) lives there. Deliberately tried
-            # BEFORE the legacy -01 shape: a publisher who placed a draft-02
-            # flat TXT record has migrated, and a leftover legacy SVCB
-            # record must not shadow it.
-            txt_agent = await _try_txt_fallback(resolver, fqdn, name, domain, protocol)
-            if txt_agent is not None:
-                return [txt_agent]
-            if legacy_fqdn is None:
-                return []
-            try:
-                logger.warning(
-                    "Flat FQDN returned no answer; serving legacy -01 fallback",
-                    fqdn=fqdn,
-                    legacy_fqdn=legacy_fqdn,
-                    note="caller will receive legacy_resolved=True on this record",
+            answers = None
+            if legacy_fqdn is not None:
+                try:
+                    logger.warning(
+                        "Flat FQDN returned no answer; serving legacy -01 fallback",
+                        fqdn=fqdn,
+                        legacy_fqdn=legacy_fqdn,
+                        note="caller will receive legacy_resolved=True on this record",
+                    )
+                    answers = await _try(legacy_fqdn)
+                    # Hand the legacy FQDN downstream so logging is accurate.
+                    fqdn = legacy_fqdn
+                    resolved_via_legacy = True
+                except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+                    answers = None
+            if answers is None:
+                # Last-resort tier: TXT-encoded fallback for DNS providers that
+                # can't serve SVCB. Only once every SVCB owner is dry, flat
+                # then legacy -01: a TXT record never overrides an SVCB record,
+                # so someone who can only write TXT at the flat name cannot
+                # shadow an agent whose real SVCB lives at the legacy name.
+                txt_agent = await _try_txt_fallback(
+                    resolver, fqdn, name, domain, protocol, strict_protocol=strict_protocol
                 )
-                answers = await _try(legacy_fqdn)
-                # Hand the legacy FQDN downstream so logging is accurate.
-                fqdn = legacy_fqdn
-                resolved_via_legacy = True
-            except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-                # Same last-resort TXT tier at the legacy owner name, only
-                # reachable when legacy fallback is active for this call.
-                legacy_txt = await _try_txt_fallback(
-                    resolver, legacy_fqdn, name, domain, protocol, legacy_resolved=True
-                )
-                return [legacy_txt] if legacy_txt is not None else []
+                if txt_agent is None and legacy_fqdn is not None:
+                    txt_agent = await _try_txt_fallback(
+                        resolver,
+                        legacy_fqdn,
+                        name,
+                        domain,
+                        protocol,
+                        legacy_resolved=True,
+                        strict_protocol=strict_protocol,
+                    )
+                return [txt_agent] if txt_agent is not None else []
 
         service_rdatas = await _service_mode_rdatas(resolver, answers, fqdn)
         # RFC 9460 §8: a client MUST ignore an RR whose ``mandatory`` list
@@ -1472,6 +1477,7 @@ async def _try_txt_fallback(
     protocol: Protocol,
     *,
     legacy_resolved: bool = False,
+    strict_protocol: bool = False,
 ) -> AgentRecord | None:
     """Last-resort TXT-encoded fallback when SVCB / HTTPS RR aren't available.
 
@@ -1492,9 +1498,9 @@ async def _try_txt_fallback(
     - Parsing fails (malformed body, missing required field)
 
     Coexists with metadata TXT (``capabilities=`` and friends) on the same
-    FQDN: parser ignores RRs that lack ``v=`` so they fall through. When
-    multiple v=1 RRs are present (out-of-spec), the first parses-able one
-    wins and a warning is logged.
+    FQDN: parser ignores RRs that lack ``v=`` so they fall through. More than
+    one v=1 RR (out of spec) is refused with a warning, since "the first"
+    would depend on RRset order.
 
     Mitigates the SVCB-less-DNS reach gap; mirrors the SVCB SvcParam set
     in TXT key=value form so the consumer parser stays symmetric with
@@ -1524,12 +1530,15 @@ async def _try_txt_fallback(
     if not matches:
         return None
     if len(matches) > 1:
+        # "Use the first" would depend on the order the resolver returns the
+        # RRset in; SVCB selection is order-independent on purpose. Refuse.
         logger.warning(
             "txt_fallback.multiple_records",
             fqdn=fqdn,
             count=len(matches),
-            note="using first; spec does not permit multiple v=1 records at one FQDN",
+            note="refusing: more than one v=1 record at one FQDN is ambiguous",
         )
+        return None
     fallback = matches[0]
 
     # Cross-validate the parsed ``alpn=`` against the protocol probe the
@@ -1558,7 +1567,18 @@ async def _try_txt_fallback(
     from dns_aid.core.bap import normalize_bap
 
     bap = normalize_bap(fallback.bap)
+    requested = protocol
     protocol = _reconcile_protocol(protocol, bap, alpn_values)
+    if strict_protocol and protocol != requested:
+        # Same contract as SVCB selection: discover(name=..., protocol=mcp)
+        # must not hand back an a2a agent from the TXT tier.
+        logger.debug(
+            "txt_fallback.protocol_mismatch",
+            fqdn=fqdn,
+            requested=requested.value,
+            record_protocol=protocol.value,
+        )
+        return None
 
     # Same capability tiers as the SVCB path (fetch budget, cap-sha256 pin,
     # well-known fallback, cap_metadata, dangling-pin warning). The TXT tier

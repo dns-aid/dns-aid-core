@@ -234,24 +234,23 @@ chat.example.com. 3600 IN TXT (
 )
 ```
 
-Resolution order inside `_query_single_agent` — the full ladder runs at
-each owner name before the next owner name is tried:
+Resolution order inside `_query_single_agent`. Every SVCB owner is tried
+before any TXT:
 
-1. SVCB at the flat FQDN `{name}.{domain}` — primary, preserves existing
-   behaviour
-2. HTTPS RR (type 65, same SVCB family) at the flat FQDN
-3. **TXT `v=1` fallback** at the flat FQDN, only when
-   `DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1` is set — for SVCB-less zones; produces
-   a complete `AgentRecord` with `endpoint_source="dns_txt_fallback"`.
-   Coexists with metadata TXT (`capabilities=...`) on the same owner name
-4. Only when legacy fallback is active (`allow_legacy=True` or
-   `DNS_AID_LEGACY_01_FALLBACK=1`): the same SVCB → HTTPS → TXT ladder at
-   the legacy `-01` owner name, with `legacy_resolved=True` stamped on the
-   result
+1. SVCB, then HTTPS RR (type 65, same SVCB family), at the flat FQDN
+   `{name}.{domain}`
+2. Only when legacy fallback is active (`allow_legacy=True` or
+   `DNS_AID_LEGACY_01_FALLBACK=1`): SVCB, then HTTPS RR, at the legacy `-01`
+   owner name, with `legacy_resolved=True` on the result
+3. **TXT `v=1` fallback**, only when `DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1` is
+   set: at the flat FQDN, then (legacy fallback active) at the legacy name.
+   Produces a complete `AgentRecord` with `endpoint_source="dns_txt_fallback"`
+   and coexists with metadata TXT (`capabilities=...`) on the same owner name
 
-A flat TXT `v=1` record therefore takes precedence over a leftover legacy
-SVCB record: a publisher who deliberately placed a draft-02 flat TXT
-record has migrated, and stale `-01` records must not shadow it.
+TXT never overrides SVCB, at either name: someone who can only write TXT at
+the flat name cannot shadow an agent whose real SVCB lives at the legacy
+name. The TXT tier also honours `strict_protocol`, and more than one `v=1`
+RR at an owner is refused rather than resolved by RRset order.
 
 Both sides are opt-in through `DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1`. Discovery
 does not read TXT fallback without it: in shared or multi-tenant zones more
@@ -259,7 +258,12 @@ parties can write TXT than SVCB (many control panels and delegations allow
 TXT and nothing else), so reading it by default would let anyone with TXT
 access at an agent name inject an agent. A TXT record never overrides an
 SVCB record; it is only consulted when SVCB and HTTPS return NoAnswer or
-NXDOMAIN.
+NXDOMAIN. SERVFAIL and timeouts do not fall through to TXT.
+
+The main residual risk: `require_dnssec=True` stops forged answers, but not a
+legitimate TXT writer. In a DNSSEC-signed shared zone, anyone allowed to write
+TXT at an agent name can still publish a valid, signed `v=1` record. Only
+enable TXT fallback for zones where everyone who can write TXT is trusted.
 
 On the publisher side, a backend declaring `supports_svcb=False`
 combined with `DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1` writes the fallback

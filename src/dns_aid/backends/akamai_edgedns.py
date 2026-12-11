@@ -29,6 +29,7 @@ from urllib.parse import quote, urlencode
 import httpx
 import structlog
 
+from dns_aid.backends._ownership import txt_presentation
 from dns_aid.backends.base import DNSBackend
 
 logger = structlog.get_logger(__name__)
@@ -519,7 +520,7 @@ class AkamaiEdgeDNSBackend(DNSBackend):
             "name": fqdn,
             "type": "TXT",
             "ttl": ttl,
-            "rdata": [f'"{self._escape_char_string(v)}"' for v in values],
+            "rdata": [txt_presentation(v) for v in values],
         }
 
         path = f"/config-dns/v2/zones/{self._seg(zone_clean)}/names/{self._seg(fqdn)}/types/TXT"

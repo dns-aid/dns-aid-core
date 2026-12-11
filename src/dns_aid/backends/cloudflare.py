@@ -18,7 +18,12 @@ from typing import Any
 import httpx
 import structlog
 
-from dns_aid.backends._ownership import svcb_text_is_replaced, txt_rr_is_replaced, txt_strings
+from dns_aid.backends._ownership import (
+    svcb_text_is_replaced,
+    txt_presentation,
+    txt_rr_is_replaced,
+    txt_strings,
+)
 from dns_aid.backends.base import DNSBackend
 
 logger = structlog.get_logger(__name__)
@@ -52,7 +57,7 @@ def _quote_txt_value(value: str) -> str:
     Embedded backslashes and double quotes are escaped so the value survives
     Cloudflare's presentation-format parser as a single string.
     """
-    return f'"{_escape_dns_char_string(value)}"'
+    return txt_presentation(value)
 
 
 def _parse_txt_content(content: str) -> list[str]:

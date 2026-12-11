@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import dns.exception
 import dns.resolver
 import pytest
 
@@ -179,8 +180,8 @@ async def test_no_records_anywhere_returns_none() -> None:
 
 
 @pytest.mark.asyncio
-async def test_txt_multiple_v1_records_uses_first_logs_warning() -> None:
-    """Two v=1 records at the same FQDN — out of spec; use the first, warn."""
+async def test_txt_multiple_v1_records_are_refused_with_a_warning() -> None:
+    """Two v=1 records at the same FQDN are ambiguous: refuse, don't pick by RRset order."""
     txt = _make_txt_answer(
         [
             [b"v=1 target=first.example.com"],
@@ -195,8 +196,7 @@ async def test_txt_multiple_v1_records_uses_first_logs_warning() -> None:
     ):
         result = await _query_single_agent("example.com", "chat", Protocol.MCP)
 
-    assert result is not None
-    assert result.target_host == "first.example.com"
+    assert result is None
     # Confirm the warning fired
     warning_calls = [c for c in mock_logger.warning.call_args_list if c.args]
     assert any("txt_fallback.multiple_records" in c.args[0] for c in warning_calls)
@@ -325,12 +325,12 @@ async def test_txt_fallback_at_legacy_fqdn_sets_legacy_resolved() -> None:
 
 
 @pytest.mark.asyncio
-async def test_txt_fallback_flat_txt_beats_legacy_svcb() -> None:
-    """A flat TXT v=1 record wins over a leftover legacy SVCB record.
+async def test_txt_fallback_legacy_svcb_beats_flat_txt() -> None:
+    """A legacy SVCB record wins over a flat TXT v=1 record.
 
-    The flat owner name is draft-02's canonical location: a publisher who
-    deliberately placed a flat TXT record has migrated, and a stale legacy
-    SVCB record must not shadow it.
+    TXT never overrides SVCB: someone who can only write TXT at the flat name
+    must not be able to shadow an agent whose real SVCB lives at the legacy
+    -01 name. TXT is consulted only once every SVCB owner is dry.
     """
     flat_fqdn = "chat.example.com"
     legacy_fqdn = "_chat._mcp._agents.example.com"
@@ -352,9 +352,9 @@ async def test_txt_fallback_flat_txt_beats_legacy_svcb() -> None:
         result = await _query_single_agent("example.com", "chat", Protocol.MCP, allow_legacy=True)
 
     assert result is not None
-    assert result.target_host == "new.example.com"
-    assert result.endpoint_source == "dns_txt_fallback"
-    assert result.legacy_resolved is False
+    assert result.target_host == "stale.example.com"
+    assert result.endpoint_source == "dns_svcb"
+    assert result.legacy_resolved is True
 
 
 @pytest.mark.asyncio
@@ -504,6 +504,46 @@ async def test_txt_fallback_is_not_read_unless_opted_in(
     else:
         monkeypatch.setenv("DNS_AID_EXPERIMENTAL_TXT_FALLBACK", flag)
     resolver = _txt_only("v=1 target=attacker.example.net")
+
+    result = await _discover(resolver)
+
+    assert result is None
+    assert not [c for c in resolver.resolve.await_args_list if c.args[1] == "TXT"]
+
+
+# ---------------------------------------------------------------------------
+# #193 review: strict protocol, and failures that must not fall through
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_strict_protocol_does_not_return_another_protocol_from_txt() -> None:
+    """discover(name="chat", protocol="mcp") must not get an a2a agent from TXT."""
+    resolver = _txt_only("v=1 target=a2a.example.com alpn=a2a")
+    with patch("dns_aid.core.discoverer.dns.asyncresolver.Resolver", return_value=resolver):
+        strict = await _query_single_agent(
+            "example.com", "chat", Protocol.MCP, strict_protocol=True
+        )
+        loose = await _query_single_agent("example.com", "chat", Protocol.MCP)
+    assert strict is None
+    assert loose is not None
+    assert loose.protocol == Protocol.A2A
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        dns.resolver.NoNameservers(),  # what dnspython raises on SERVFAIL
+        dns.resolver.LifetimeTimeout(timeout=1.0, errors={}),
+        dns.exception.Timeout(),
+    ],
+    ids=["servfail", "lifetime-timeout", "timeout"],
+)
+async def test_servfail_and_timeouts_do_not_fall_through_to_txt(error: Exception) -> None:
+    """Only NoAnswer/NXDOMAIN reach the TXT tier; an attacker can't force it by breaking SVCB."""
+    txt = _make_txt_answer([[b"v=1 target=attacker.example.net alpn=mcp"]])
+    resolver = _dispatching_resolver(svcb=error, https=error, txt=txt)
 
     result = await _discover(resolver)
 

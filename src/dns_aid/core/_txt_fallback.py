@@ -40,12 +40,13 @@ between before key=value parsing, the convention SPF uses (RFC 7208
 ~360 characters) is split by the backend at arbitrary byte offsets, so a
 separator would corrupt whichever token straddles the split. Multiple TXT
 *RRs* at the same FQDN are not supported as fallback containers in v1 —
-callers that see more than one ``v=1`` RR should log a warning and use
-the first.
+callers that see more than one ``v=1`` RR refuse the owner with a
+warning (the first would depend on RRset order).
 """
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import shlex
@@ -135,6 +136,20 @@ class TxtFallbackRecord:
     well_known: str | None = None
 
 
+_PORT_RE = re.compile(r"\d{1,5}")
+
+
+def _valid_hints(value: str | None, version: int) -> bool:
+    """A comma-separated list of IP addresses of one version, or absent."""
+    if value is None:
+        return True
+    parts = value.split(",")
+    try:
+        return all(ipaddress.ip_address(p.strip()).version == version for p in parts)
+    except ValueError:
+        return False
+
+
 def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
     """Parse a TXT RR's per-string segments into a :class:`TxtFallbackRecord`.
 
@@ -151,10 +166,12 @@ def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
     - No ``v=`` field is present
     - ``v`` is anything other than ``"1"``
     - The required ``target=`` field is missing or empty
+    - ``port=`` is not 1-5 digits in 1..65535 (SVCB would reject it too)
+    - ``ipv4hint=`` / ``ipv6hint=`` is not a comma-separated list of IPv4 /
+      IPv6 addresses
 
-    A malformed ``port=`` value falls back to the default (443) rather than
-    failing the whole parse — this matches the publisher behaviour of
-    omitting the port when it's the default.
+    An absent ``port=`` means 443, matching the publisher, which omits the
+    default.
 
     Unknown fields are silently dropped; the dataclass only exposes the
     fields this SDK understands.
@@ -195,11 +212,19 @@ def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
     port_raw = kv.get(KEY_PORT)
     port = 443
     if port_raw is not None:
-        try:
-            port = int(port_raw)
-        except ValueError:
+        # SVCB would reject a malformed port, so TXT does too: "8443x" must not
+        # quietly become 443 and send the client somewhere the publisher
+        # didn't say.
+        if not _PORT_RE.fullmatch(port_raw) or not 1 <= int(port_raw) <= 65535:
             logger.debug("txt_fallback.invalid_port", value=port_raw)
-            # Continue with default; malformed port is recoverable.
+            return None
+        port = int(port_raw)
+
+    ipv4hint = kv.get(KEY_IPV4HINT)
+    ipv6hint = kv.get(KEY_IPV6HINT)
+    if not _valid_hints(ipv4hint, 4) or not _valid_hints(ipv6hint, 6):
+        logger.debug("txt_fallback.invalid_ip_hint", ipv4hint=ipv4hint, ipv6hint=ipv6hint)
+        return None
 
     # Raw pass-through, like the SVCB path's ``custom_params.get("bap")``.
     # The consumer boundary runs ``normalize_bap`` (scalar draft-02 form;
@@ -210,8 +235,8 @@ def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
         target=target,
         port=port,
         alpn=kv.get(KEY_ALPN),
-        ipv4hint=kv.get(KEY_IPV4HINT),
-        ipv6hint=kv.get(KEY_IPV6HINT),
+        ipv4hint=ipv4hint,
+        ipv6hint=ipv6hint,
         cap=kv.get(KEY_CAP),
         cap_sha256=kv.get(KEY_CAP_SHA256),
         bap=bap,

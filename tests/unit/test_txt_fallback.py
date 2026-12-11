@@ -8,6 +8,8 @@ Wire-format reference: ``docs/rfc/wire-format.abnf`` (dns-aid-txt-fallback).
 
 from __future__ import annotations
 
+import pytest
+
 from dns_aid.core._txt_fallback import (
     KEY_TARGET,
     KEY_VERSION,
@@ -152,11 +154,40 @@ def test_parse_unclosed_quote_returns_none() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_parse_invalid_port_falls_back_to_default() -> None:
-    """Malformed port= is not a fatal parse error — record is still usable."""
-    result = parse_txt_fallback([b"v=1 target=mcp.example.com port=not-a-number"])
+@pytest.mark.parametrize("port", ["not-a-number", "8443x", "0", "65536", "123456", "-1", ""])
+def test_parse_invalid_port_rejects_the_record(port: str) -> None:
+    """SVCB would reject a malformed port, so TXT does too; it must not become 443."""
+    assert parse_txt_fallback([f"v=1 target=mcp.example.com port={port}".encode()]) is None
+
+
+@pytest.mark.parametrize("port", ["1", "443", "8443", "65535"])
+def test_parse_valid_port(port: str) -> None:
+    result = parse_txt_fallback([f"v=1 target=mcp.example.com port={port}".encode()])
     assert result is not None
-    assert result.port == 443
+    assert result.port == int(port)
+
+
+@pytest.mark.parametrize(
+    "hints",
+    [
+        "ipv4hint=not-an-ip",
+        "ipv4hint=192.0.2.1,999.1.1.1",
+        "ipv4hint=2001:db8::1",
+        "ipv6hint=192.0.2.1",
+        "ipv6hint=zz::1",
+    ],
+)
+def test_parse_invalid_ip_hints_reject_the_record(hints: str) -> None:
+    assert parse_txt_fallback([f"v=1 target=mcp.example.com {hints}".encode()]) is None
+
+
+def test_parse_valid_ip_hints() -> None:
+    result = parse_txt_fallback(
+        [b"v=1 target=mcp.example.com ipv4hint=192.0.2.1,192.0.2.2 ipv6hint=2001:db8::1"]
+    )
+    assert result is not None
+    assert result.ipv4hint == "192.0.2.1,192.0.2.2"
+    assert result.ipv6hint == "2001:db8::1"
 
 
 def test_parse_unknown_field_is_ignored() -> None:

@@ -1845,8 +1845,9 @@ With `DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1` set, `discover()` falls back to a
 `v=1` TXT record when SVCB and HTTPS RR both return NoAnswer. The returned
 `AgentRecord` carries `endpoint_source="dns_txt_fallback"`; otherwise the API
 is identical. It is off by default because in shared zones more parties can
-usually write TXT than SVCB, so only enable it for zones whose TXT you trust
-(or pair it with `require_dnssec=True`):
+usually write TXT than SVCB. Only enable it for zones where everyone who can
+write TXT is trusted: `require_dnssec=True` stops forged answers, but not a
+legitimate TXT writer publishing a valid, signed record in a shared zone.
 
 ```python
 import os
@@ -1875,12 +1876,23 @@ class MyLegacyBackend(DNSBackend):
     # ... rest of the backend ...
 ```
 
-Then publish with the env flag set:
+Then publish through the Python API with the env flag set. The CLI's
+`--backend` only accepts the bundled backends, so a custom one is passed in
+directly:
 
-```bash
-export DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1
-dns-aid publish --name chat --domain example.com --protocol mcp \
-    --endpoint mcp.example.com --backend my-legacy
+```python
+import os
+from dns_aid import publish
+
+os.environ["DNS_AID_EXPERIMENTAL_TXT_FALLBACK"] = "1"
+
+await publish(
+    name="chat",
+    domain="example.com",
+    protocol="mcp",
+    endpoint="mcp.example.com",
+    backend=MyLegacyBackend(),
+)
 ```
 
 The publisher emits a single TXT RR with a `v=1` body carrying the same
