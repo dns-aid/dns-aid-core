@@ -1025,6 +1025,11 @@ The index is stored as a TXT record:
 _index._agents.example.com. TXT "agents=chat:mcp,billing:a2a,support:https"
 ```
 
+A TXT character-string holds at most 255 octets, so a larger index is split
+between entries into several `agents=...` strings. Depending on the DNS
+provider these are stored as one TXT record with several strings or as
+several TXT records; readers merge all of them.
+
 ## Using the Python Library
 
 ```python

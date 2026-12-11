@@ -12,6 +12,15 @@ Index Format:
     _index._agents.{domain}. TXT "agents=chat:mcp,billing:a2a,support:https"
 
 Each entry is: {name}:{protocol}
+
+A TXT character-string holds at most 255 octets, so a long index is written
+as several self-contained ``agents=...`` chunks, split between entries
+(``format_index_txt_values``). Depending on the backend these land as
+several character-strings of one RR or as several RRs at the same owner.
+Readers concatenate the character-strings of each RR and merge (union) the
+entries of every ``agents=`` RR at the owner, so both layouts, and a
+provider that re-splits a long string at arbitrary offsets, read back the
+same set.
 """
 
 from __future__ import annotations
@@ -101,6 +110,73 @@ def parse_index_txt(txt: str) -> list[IndexEntry]:
     return entries
 
 
+# RFC 1035 §3.3.14: a TXT <character-string> is a length octet plus data.
+TXT_STRING_MAX_OCTETS = 255
+
+_INDEX_PREFIX = "agents="
+
+
+def parse_index_txt_strings(strings: list[str]) -> list[IndexEntry]:
+    """
+    Parse the character-strings of one index TXT RR (or the chunks of one
+    backend value) into entries.
+
+    The strings are concatenated before parsing, so a value split at an
+    arbitrary offset is reassembled. Each ``agents=`` marker in the joined
+    text starts a new chunk (agent names and protocols never contain
+    ``=``), so the self-contained chunks written by
+    :func:`format_index_txt_values` also parse back.
+
+    Args:
+        strings: Character-strings in wire order
+
+    Returns:
+        List of IndexEntry objects, de-duplicated, in first-seen order
+    """
+    joined = "".join(strings)
+    if not joined.startswith(_INDEX_PREFIX):
+        return []
+    seen: dict[IndexEntry, None] = {}
+    for chunk in joined.split(_INDEX_PREFIX)[1:]:
+        for entry in parse_index_txt(_INDEX_PREFIX + chunk):
+            seen.setdefault(entry, None)
+    return list(seen)
+
+
+def format_index_txt_values(entries: list[IndexEntry]) -> list[str]:
+    """
+    Format index entries as one or more TXT character-strings.
+
+    Each returned string is a self-contained ``agents=...`` value of at
+    most 255 UTF-8 octets, split between entries (never inside an entry,
+    so never inside a multi-byte sequence).
+
+    Args:
+        entries: List of IndexEntry objects
+
+    Returns:
+        List of strings, e.g. ``["agents=a:mcp,b:mcp", "agents=c:a2a"]``
+
+    Raises:
+        ValueError: If a single entry cannot fit in one character-string
+    """
+    sorted_entries = sorted(entries, key=lambda e: (e.name, e.protocol))
+    chunks: list[str] = []
+    current = _INDEX_PREFIX
+    for entry in sorted_entries:
+        item = str(entry)
+        if len((_INDEX_PREFIX + item).encode("utf-8")) > TXT_STRING_MAX_OCTETS:
+            raise ValueError(f"Index entry too long for a TXT character-string: {item!r}")
+        sep = "" if current == _INDEX_PREFIX else ","
+        candidate = current + sep + item
+        if len(candidate.encode("utf-8")) > TXT_STRING_MAX_OCTETS:
+            chunks.append(current)
+            candidate = _INDEX_PREFIX + item
+        current = candidate
+    chunks.append(current)
+    return chunks
+
+
 def format_index_txt(entries: list[IndexEntry]) -> str:
     """
     Format index entries as a TXT record value.
@@ -110,6 +186,10 @@ def format_index_txt(entries: list[IndexEntry]) -> str:
 
     Returns:
         Formatted string like "agents=chat:mcp,billing:a2a"
+
+    Note:
+        The result is not limited to 255 octets; use
+        :func:`format_index_txt_values` for what is written to DNS.
     """
     if not entries:
         return "agents="
@@ -118,6 +198,16 @@ def format_index_txt(entries: list[IndexEntry]) -> str:
     sorted_entries = sorted(entries, key=lambda e: (e.name, e.protocol))
     entries_str = ",".join(str(e) for e in sorted_entries)
     return f"agents={entries_str}"
+
+
+def _value_strings(value: str) -> list[str]:
+    """Character-strings of one backend TXT value (raw or presentation form)."""
+    v = value.strip()
+    if v.startswith('"'):
+        from dns_aid.backends._ownership import txt_strings
+
+        return txt_strings(v)
+    return [v.strip("'")]
 
 
 async def read_index(
@@ -137,24 +227,24 @@ async def read_index(
     logger.debug("Reading index", domain=domain)
 
     try:
+        merged: dict[IndexEntry, None] = {}
         async for record in backend.list_records(
             zone=domain,
             name_pattern=INDEX_RECORD_NAME,
             record_type="TXT",
         ):
-            # Found the index record
-            values = record.get("values", [])
-            for value in values:
-                # Strip quotes if present
-                txt = value.strip('"').strip("'")
-                entries = parse_index_txt(txt)
-                if entries:
-                    logger.debug(
-                        "Index parsed",
-                        domain=domain,
-                        entry_count=len(entries),
-                    )
-                    return entries
+            # Each value is either a raw string or a presentation-form RR
+            # ('"agents=a:mcp" "agents=b:mcp"'); expand both into
+            # character-strings, join, and merge every index RR found.
+            strings: list[str] = []
+            for value in record.get("values", []):
+                strings.extend(_value_strings(value))
+            for entry in parse_index_txt_strings(strings):
+                merged.setdefault(entry, None)
+        if merged:
+            entries = list(merged)
+            logger.debug("Index parsed", domain=domain, entry_count=len(entries))
+            return entries
 
     except Exception as e:
         logger.warning("Failed to read index", domain=domain, error=str(e))
@@ -182,17 +272,18 @@ async def read_index_via_dns(domain: str) -> list[IndexEntry]:
         resolver = make_resolver()
         answers = await resolver.resolve(fqdn, "TXT")
 
+        # Join all character-strings of each RR before parsing, and merge
+        # every index RR at the owner (a backend may store each chunk as
+        # its own RR).
+        merged: dict[IndexEntry, None] = {}
         for rdata in answers:
-            for txt_string in rdata.strings:
-                txt = txt_string.decode("utf-8")
-                entries = parse_index_txt(txt)
-                if entries:
-                    logger.debug(
-                        "Index parsed via DNS",
-                        domain=domain,
-                        entry_count=len(entries),
-                    )
-                    return entries
+            txt = b"".join(rdata.strings).decode("utf-8", errors="replace")
+            for entry in parse_index_txt_strings([txt]):
+                merged.setdefault(entry, None)
+        if merged:
+            entries = list(merged)
+            logger.debug("Index parsed via DNS", domain=domain, entry_count=len(entries))
+            return entries
 
     except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
         logger.debug("No DNS index record found", fqdn=fqdn)
@@ -269,7 +360,7 @@ async def update_index(
     new_entries = list(entry_set)
 
     # Format the TXT value
-    txt_value = format_index_txt(new_entries)
+    txt_values = format_index_txt_values(new_entries)
 
     # If the caller wants the draft-02 SVCB-primary form, validate the
     # TargetName up front (same rule as agent records — no underscores
@@ -307,7 +398,7 @@ async def update_index(
         await backend.create_txt_record(
             zone=domain,
             name=INDEX_RECORD_NAME,
-            values=[txt_value],
+            values=txt_values,
             ttl=ttl,
         )
 
@@ -604,12 +695,12 @@ async def sync_index(
     if discovered_entries or current_entries:
         # Only write if there's something to write or we need to clear it
         try:
-            txt_value = format_index_txt(discovered_entries)
+            txt_values = format_index_txt_values(discovered_entries)
 
             await backend.create_txt_record(
                 zone=domain,
                 name=INDEX_RECORD_NAME,
-                values=[txt_value],
+                values=txt_values,
                 ttl=ttl,
             )
 

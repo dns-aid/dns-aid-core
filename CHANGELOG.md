@@ -78,6 +78,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A large org index no longer loses agents.** The `_index._agents.{domain}`
+  TXT was written as one `agents=...` character-string, but a TXT
+  character-string holds at most 255 octets, so around 20 agents overflowed
+  it: dnspython-based backends refused the write and other providers split
+  the value. On read, `read_index()` and `read_index_via_dns()` returned after
+  the first string that parsed, so agents in later chunks dropped out of
+  discovery. The index is now written as self-contained `agents=...` chunks of
+  at most 255 octets, split between entries (`format_index_txt_values()`);
+  readers join the character-strings of each RR and merge the entries of
+  every index RR at the owner.
 - **`dns-aid discover --require-dnssec` reports a refusal as an error, not a
   traceback.** When the DNSSEC requirement refused one or more agents, the CLI
   let `DNSSECError` propagate, printing a full Python traceback and, with
