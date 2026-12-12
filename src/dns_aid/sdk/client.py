@@ -296,6 +296,23 @@ class AgentClient:
                 NOT included in the error message (FR-005).
         """
         auth_type = getattr(agent, "auth_type", None)
+        # Credentials supplied for an agent whose auth type is unknown would be
+        # dropped silently and the call would go out unauthenticated. An explicit
+        # "none" is a real declaration; an unset auth_type is not, so say so.
+        # A credential_provider is meant to be passed on every call and decide
+        # per agent, so skipping it for an agent with no auth is routine: debug.
+        if not auth_type and credentials:
+            logger.warning(
+                "sdk.credentials_ignored",
+                agent_fqdn=agent.fqdn,
+                reason="agent has no auth_type, so supplied credentials were not applied",
+            )
+        elif not auth_type and credential_provider is not None:
+            logger.debug(
+                "sdk.credential_provider_skipped",
+                agent_fqdn=agent.fqdn,
+                reason="agent has no auth_type",
+            )
         # FR-008: short-circuit before the provider is awaited when the target
         # declares no authentication.
         if not auth_type or auth_type == "none":
@@ -698,7 +715,8 @@ class AgentClient:
         # resolution (.well-known/agent.json, then /mcp convention) that
         # core.invoke.call_mcp_tool / list_mcp_tools use, so invoke() works
         # for DNS-discovered MCP agents. Already-pathed endpoints are returned
-        # unchanged. The signal/span keep reporting agent.endpoint_url.
+        # unchanged. The signal/span keep reporting agent.endpoint_url as the
+        # identity and carry the called URL as resolved_endpoint (#293).
         # Imported lazily: core.invoke itself imports the SDK at module load.
         request_endpoint = agent.endpoint_url
         if protocol == "mcp":
@@ -734,6 +752,9 @@ class AgentClient:
             raw=raw,
             auth_type=resolved_auth.auth_type if resolved_auth else None,
             auth_applied=resolved_auth is not None,
+            resolved_endpoint=(
+                request_endpoint if request_endpoint != agent.endpoint_url else None
+            ),
         )
 
         # Enrich signal with policy data
@@ -786,6 +807,12 @@ class AgentClient:
         try:
             payload = signal.model_dump(mode="json")
             payload.pop("id", None)
+            # Only sent when invoke() called a different URL than the
+            # discovered one, so existing payloads stay the same shape.
+            if signal.resolved_endpoint is None:
+                payload.pop("resolved_endpoint", None)
+            else:
+                payload["resolved_endpoint"] = redact_url_for_log(signal.resolved_endpoint)
             if hasattr(signal.status, "value"):
                 payload["status"] = signal.status.value
             resp = httpx.post(push_url, json=payload, timeout=5.0)

@@ -1969,8 +1969,7 @@ async def _apply_ard_card(record: AgentRecord, http_agent: HttpIndexAgent) -> No
             record.capabilities = card_caps
             record.capability_source = "agent_card"
         if card.authentication and card.authentication.schemes:
-            record.auth_type = card.authentication.schemes[0]
-            record.auth_config = {"schemes": list(card.authentication.schemes)}
+            record.auth_type, record.auth_config = card.authentication.sdk_auth()
         logger.debug("ard_card.applied", agent=record.name, protocol="a2a", source=source)
     else:  # MCP server card — no typed parser exists; extract minimally
         endpoint = raw.get("endpoint") or raw.get("url")
@@ -2337,8 +2336,7 @@ def _apply_agent_card(agent: AgentRecord, card: A2AAgentCard) -> None:
     # Extract auth metadata from card (A2A format)
     # Only populate if not already set (DNS-AID native AuthSpec takes precedence)
     if not agent.auth_type and card.authentication and card.authentication.schemes:
-        agent.auth_type = card.authentication.schemes[0]
-        agent.auth_config = {"schemes": card.authentication.schemes}
+        agent.auth_type, agent.auth_config = card.authentication.sdk_auth()
         logger.debug(
             "Auth metadata from A2A Agent Card",
             agent=agent.name,
@@ -2478,8 +2476,6 @@ async def _fetch_agent_json_auth(host: str, timeout: float = 5.0) -> dict | None
         body = await safe_fetch_bytes(url, max_bytes=100_000, timeout=timeout)
         if body is None:
             return None
-        import json
-
         data = json.loads(body)
         if not isinstance(data, dict):
             return None
@@ -2492,8 +2488,8 @@ async def _fetch_agent_json_auth(host: str, timeout: float = 5.0) -> dict | None
             return auth
     except ResponseTooLargeError:
         logger.warning("agent.json response too large — skipping", host=host)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("agent.json auth fetch failed", host=host, error=type(exc).__name__)
     return None
 
 

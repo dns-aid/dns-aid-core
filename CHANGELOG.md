@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   URL); `discover()`, `discover_at_fqdn()` and `verify()` take `nameservers=`; the MCP
   tools take `resolver=`, limited to plain IPs on port 53. New public module
   `dns_aid.core.resolver`. HTTP fetches still use the system resolver.
+- **`InvocationSignal.resolved_endpoint` and the `dns_aid.agent.resolved_endpoint`
+  span attribute** report the MCP path `AgentClient.invoke()` resolved at
+  invoke time (from `/.well-known/agent.json` or the `/mcp` convention guess)
+  when it differs from the discovered endpoint, which `agent_endpoint` and
+  `dns_aid.agent.endpoint` keep carrying. HTTPS and A2A never set it. The field
+  is `None` and the attribute is left off when the endpoint was called as-is;
+  the HTTP push payload only includes it when set. `user:pass@` userinfo is
+  stripped as for `dns_aid.agent.endpoint`; query strings are not (#293).
+
 ### Changed
 
 - **`publish()` and `dns-aid publish` refuse an invalid capability.** A
@@ -92,9 +101,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   descriptor counts as not fetched, so the record is kept with
   `cap_sha256_verified=False`. A hop's address is vetted but not pinned, so DNS
   rebinding on a redirect hop is not covered.
+- **An A2A agent card can no longer move a call's credentials to another
+  origin.** `resolve_a2a_endpoint` swapped the endpoint for the card's `url`
+  whenever the hostname matched, ignoring scheme and port, so a card saying
+  `http://agent.example:8080/...` received the caller's credentials in
+  plaintext on another port. The card's `url` is now used only when scheme,
+  host and port all match the given or DNS-discovered endpoint; otherwise the
+  call stays on that endpoint. Applies to both endpoint mode and DNS discovery.
 
 ### Fixed
 
+- **`dns-aid verify` reports DNSSEC detail for the agent's own zone, not a
+  parent's.** `_check_dnssec_detail` walked up the name and took the DNSKEY
+  algorithm, NSEC3PARAM and DS records from whichever ancestor answered, so an
+  agent in an unsigned zone under `.com` showed `.com`'s algorithm and a chain
+  depth of 1, and a signed zone using NSEC showed `nsec3_present: true` when
+  its TLD uses NSEC3. It now finds the agent's zone apex (the SOA owner), reads
+  DNSKEY and NSEC3PARAM there only, and counts DS records from that apex up,
+  stopping at the first zone without one. If an SOA query times out or fails,
+  the walk stops there rather than treat the name as inside a zone, so a DNS
+  failure leaves the detail empty instead of reporting a parent zone. An
+  unsigned zone now reports no algorithm, chain depth 0 and no NSEC3.
+  `security_score` does not use these
+  fields and is unchanged.
+  ([#306](https://github.com/dns-aid/dns-aid-core/issues/306))
 - **`dns-aid discover --require-dnssec` reports a refusal as an error, not a
   traceback.** When the DNSSEC requirement refused one or more agents, the CLI
   let `DNSSECError` propagate, printing a full Python traceback and, with
@@ -198,6 +228,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`send_a2a_message(endpoint=..., credentials=...)` now applies the
+  credentials.** With only an endpoint no discovery runs, so the call's record
+  had no `auth_type` and the SDK dropped the supplied credentials silently,
+  sending the request unauthenticated even when the agent card declared HTTP
+  Bearer. The auth type the card declares is now carried into the call, and
+  `AgentClient` logs a `sdk.credentials_ignored` warning when an explicit
+  `credentials` dict is supplied for an agent with no auth type instead of
+  dropping it without a trace; a `credential_provider` skipped for such an
+  agent is logged at debug only. The
+  card chooses only the auth type; it cannot supply a token URL or other
+  handler configuration (#256).
+- **A2A cards declaring an `apiKey` scheme now authenticate.** The SDK
+  registry only knows `api_key`, so an apiKey card plus `{"api_key": ...}`
+  failed with "Unknown auth_type: apiKey". Card scheme names are now mapped
+  to the registry's (`apiKey` -> `api_key`, any-case `Bearer` -> `bearer`, for
+  0.2 `authentication.schemes` too), and a card's `in: header` with a valid
+  header token sets the header name. A card's `in: query` is ignored and the
+  key stays in a header, so a card cannot put the caller's key into URLs and
+  access logs; a caller can still choose query placement through `auth_config` on an
+  `AgentClient` or `AgentRecord`. Discovered agents report `auth_type="api_key"` instead of
+  `"apiKey"`, which affects the `auth_type=` discovery filter.
 - **A2A 1.0 cards contribute their endpoint.** 1.0 removed the card's
   top-level `url`, so discovery and `resolve_a2a_endpoint` ignored a
   conformant card and kept the catalog or bare SVCB endpoint. The JSONRPC
