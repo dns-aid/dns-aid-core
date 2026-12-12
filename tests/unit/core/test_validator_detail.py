@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import dns.flags
 import dns.message
+import dns.name
 import dns.resolver
 import pytest
 
@@ -257,7 +258,7 @@ class TestCheckDnssecDetail:
                 if rdtype == "SVCB":
                     return mock_svcb_answer
                 if rdtype == "SOA" and name == "example.com":
-                    return MagicMock()
+                    return _soa("example.com")
                 if rdtype == "DNSKEY":
                     return mock_dnskey_answer
                 raise dns.resolver.NXDOMAIN()
@@ -278,6 +279,16 @@ class TestCheckDnssecDetail:
             detail = await _check_dnssec_detail("_test._mcp._agents.example.com")
             assert detail.validated is False
             assert detail.algorithm is None
+
+
+def _soa(owner: str) -> MagicMock:
+    """An SOA answer whose record is owned by ``owner``.
+
+    When the queried name is a CNAME, the owner is the alias target.
+    """
+    answer = MagicMock()
+    answer.rrset.name = dns.name.from_text(owner)
+    return answer
 
 
 def _dnskey(algorithm: int) -> MagicMock:
@@ -319,8 +330,8 @@ class TestCheckDnssecDetailUsesAgentZone:
     async def test_unsigned_zone_under_signed_tld_reports_nothing(self) -> None:
         """An unsigned zone gets no algorithm, NSEC3 or chain from its TLD."""
         records = {
-            ("dnsaid.example.com", "SOA"): MagicMock(),
-            ("com", "SOA"): MagicMock(),
+            ("dnsaid.example.com", "SOA"): _soa("dnsaid.example.com"),
+            ("com", "SOA"): _soa("com"),
             ("com", "DNSKEY"): _dnskey(8),
             ("com", "NSEC3PARAM"): MagicMock(),
             ("com", "DS"): MagicMock(),
@@ -341,13 +352,13 @@ class TestCheckDnssecDetailUsesAgentZone:
     async def test_signed_zone_uses_its_own_key_and_nsec(self) -> None:
         """A signed zone using NSEC is not reported as NSEC3 because its TLD is."""
         records = {
-            ("dnsaid.example.cloud", "SOA"): MagicMock(),
+            ("dnsaid.example.cloud", "SOA"): _soa("dnsaid.example.cloud"),
             ("dnsaid.example.cloud", "DNSKEY"): _dnskey(13),
             ("dnsaid.example.cloud", "DS"): MagicMock(),
-            ("example.cloud", "SOA"): MagicMock(),
+            ("example.cloud", "SOA"): _soa("example.cloud"),
             ("example.cloud", "DNSKEY"): _dnskey(8),
             ("example.cloud", "DS"): MagicMock(),
-            ("cloud", "SOA"): MagicMock(),
+            ("cloud", "SOA"): _soa("cloud"),
             ("cloud", "DNSKEY"): _dnskey(8),
             ("cloud", "NSEC3PARAM"): MagicMock(),
             ("cloud", "DS"): MagicMock(),
@@ -366,11 +377,11 @@ class TestCheckDnssecDetailUsesAgentZone:
 
     async def test_nsec3_at_agent_zone_apex_is_reported(self) -> None:
         records = {
-            ("example.com", "SOA"): MagicMock(),
+            ("example.com", "SOA"): _soa("example.com"),
             ("example.com", "DNSKEY"): _dnskey(13),
             ("example.com", "NSEC3PARAM"): MagicMock(),
             ("example.com", "DS"): MagicMock(),
-            ("com", "SOA"): MagicMock(),
+            ("com", "SOA"): _soa("com"),
             ("com", "DS"): MagicMock(),
         }
         with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
@@ -386,12 +397,12 @@ class TestCheckDnssecDetailUsesAgentZone:
     async def test_chain_skips_names_that_are_not_zone_cuts(self) -> None:
         """A name between two zones (no SOA) does not end the chain."""
         records = {
-            ("dnsaid.team.example.com", "SOA"): MagicMock(),
+            ("dnsaid.team.example.com", "SOA"): _soa("dnsaid.team.example.com"),
             ("dnsaid.team.example.com", "DNSKEY"): _dnskey(13),
             ("dnsaid.team.example.com", "DS"): MagicMock(),
-            ("example.com", "SOA"): MagicMock(),
+            ("example.com", "SOA"): _soa("example.com"),
             ("example.com", "DS"): MagicMock(),
-            ("com", "SOA"): MagicMock(),
+            ("com", "SOA"): _soa("com"),
             ("com", "DS"): MagicMock(),
         }
         with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
@@ -406,11 +417,11 @@ class TestCheckDnssecDetailUsesAgentZone:
     async def test_chain_stops_at_first_zone_without_ds(self) -> None:
         """A signed zone above an unsigned delegation is not counted."""
         records = {
-            ("dnsaid.example.com", "SOA"): MagicMock(),
+            ("dnsaid.example.com", "SOA"): _soa("dnsaid.example.com"),
             ("dnsaid.example.com", "DNSKEY"): _dnskey(13),
             ("dnsaid.example.com", "DS"): MagicMock(),
-            ("example.com", "SOA"): MagicMock(),
-            ("com", "SOA"): MagicMock(),
+            ("example.com", "SOA"): _soa("example.com"),
+            ("com", "SOA"): _soa("com"),
             ("com", "DS"): MagicMock(),
         }
         with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
@@ -437,7 +448,7 @@ class TestCheckDnssecDetailUsesAgentZone:
         records = {
             ("example.com", "DNSKEY"): _dnskey(13),
             ("example.com", "DS"): MagicMock(),
-            ("com", "SOA"): MagicMock(),
+            ("com", "SOA"): _soa("com"),
             ("com", "DNSKEY"): _dnskey(8),
             ("com", "NSEC3PARAM"): MagicMock(),
             ("com", "DS"): MagicMock(),
@@ -459,11 +470,11 @@ class TestCheckDnssecDetailUsesAgentZone:
         """A failed SOA query above the apex ends the count; it is not
         skipped as if the name were inside a zone."""
         records = {
-            ("dnsaid.example.com", "SOA"): MagicMock(),
+            ("dnsaid.example.com", "SOA"): _soa("dnsaid.example.com"),
             ("dnsaid.example.com", "DNSKEY"): _dnskey(13),
             ("dnsaid.example.com", "DS"): MagicMock(),
             ("example.com", "DS"): MagicMock(),
-            ("com", "SOA"): MagicMock(),
+            ("com", "SOA"): _soa("com"),
             ("com", "DS"): MagicMock(),
         }
         failures = {("example.com", "SOA"): dns.resolver.LifetimeTimeout(timeout=5.0, errors=[])}
@@ -476,6 +487,36 @@ class TestCheckDnssecDetailUsesAgentZone:
 
         assert detail.algorithm == "ECDSAP256SHA256"
         assert detail.chain_depth == 1
+
+    async def test_cname_owner_is_not_taken_as_an_apex(self) -> None:
+        """An agent name that is a CNAME to another zone's apex is not an apex.
+
+        The resolver follows the CNAME, so queries at the agent name return
+        the target zone's SOA, DNSKEY, NSEC3PARAM and DS. The detail must come
+        from the zone holding the CNAME instead.
+        """
+        agent = "_a._mcp._agents.example.com"
+        records = {
+            (agent, "SOA"): _soa("provider.net"),
+            (agent, "DNSKEY"): _dnskey(8),
+            (agent, "NSEC3PARAM"): MagicMock(),
+            (agent, "DS"): MagicMock(),
+            ("example.com", "SOA"): _soa("example.com"),
+            ("example.com", "DNSKEY"): _dnskey(13),
+            ("example.com", "DS"): MagicMock(),
+            ("com", "SOA"): _soa("com"),
+            ("com", "DS"): MagicMock(),
+        }
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as MockResolver:
+            resolver_instance = MockResolver.return_value
+            resolver_instance.use_edns = MagicMock()
+            resolver_instance.resolve = _resolver_with(records, ad=True)
+
+            detail = await _check_dnssec_detail(agent)
+
+        assert detail.algorithm == "ECDSAP256SHA256"
+        assert detail.nsec3_present is False
+        assert detail.chain_depth == 2
 
 
 # =============================================================================
