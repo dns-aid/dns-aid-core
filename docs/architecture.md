@@ -7,6 +7,16 @@ DNS-based agent discovery. This document covers the key architectural decisions.
 
 ---
 
+### Implementations
+
+The Python package in `src/dns_aid` is the reference implementation. `typescript/` holds
+`@dns-aid/core`, a discovery-and-verification port for Node, Bun and Deno with the same
+`AgentRecord` field names. It follows the same resolution rules described below (alias
+handling, per-protocol selection, the `cap`/`well-known` descriptor tier with the
+`cap-sha256` pin, capability sanitizing, SSRF guard), and a parity fix lands in the same PR
+as the Python change it mirrors. What isn't ported yet is listed in
+[`typescript/DESIGN.md`](../typescript/DESIGN.md).
+
 ## Metadata Resolution Strategy
 
 Agent metadata is resolved through a **priority-based strategy** aligned with

@@ -34,3 +34,7 @@ TRADEMARKS.md @nicknacnic @IngmarVG-IB @iracic82
 # bumps surface to the same reviewer pair as github-actions bumps in .github/
 pyproject.toml @nicknacnic @IngmarVG-IB
 uv.lock @nicknacnic @IngmarVG-IB
+
+# TypeScript library (@dns-aid/core); Python is the reference, so parity
+# changes are reviewed by the same people as core/
+typescript/ @IngmarVG-IB @nicknacnic
