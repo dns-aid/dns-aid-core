@@ -299,39 +299,50 @@ def publish(
 
     console.print("\n[bold]Publishing agent to DNS...[/bold]\n")
 
-    result = run_async(
-        do_publish(
-            name=name,
-            domain=domain,
-            protocol=protocol,
-            endpoint=endpoint,
-            port=port,
-            capabilities=capability or [],
-            version=version,
-            description=description,
-            use_cases=use_case or [],
-            category=category,
-            ttl=ttl,
-            backend=dns_backend,
-            cap_uri=cap_uri,
-            cap_sha256=cap_sha256,
-            well_known_path=well_known,
-            bap=bap_value,
-            policy_uri=policy_uri,
-            realm=realm,
-            connect_class=connect_class,
-            connect_meta=connect_meta,
-            enroll_uri=enroll_uri,
-            ipv4_hint=",".join(ipv4hint) if ipv4hint else None,
-            ipv6_hint=",".join(ipv6hint) if ipv6hint else None,
-            sign=sign,
-            private_key_path=private_key,
-            **({"sig_validity_seconds": sig_validity} if sig_validity is not None else {}),
-            sig_kid=sig_kid,
-            allow_underscore_target=allow_underscore_target,
-            publish_walkable_alias=walkable,
+    from dns_aid.utils.validation import ValidationError as _InputError
+
+    try:
+        result = run_async(
+            do_publish(
+                name=name,
+                domain=domain,
+                protocol=protocol,
+                endpoint=endpoint,
+                port=port,
+                capabilities=capability or [],
+                version=version,
+                description=description,
+                use_cases=use_case or [],
+                category=category,
+                ttl=ttl,
+                backend=dns_backend,
+                cap_uri=cap_uri,
+                cap_sha256=cap_sha256,
+                well_known_path=well_known,
+                bap=bap_value,
+                policy_uri=policy_uri,
+                realm=realm,
+                connect_class=connect_class,
+                connect_meta=connect_meta,
+                enroll_uri=enroll_uri,
+                ipv4_hint=",".join(ipv4hint) if ipv4hint else None,
+                ipv6_hint=",".join(ipv6hint) if ipv6hint else None,
+                sign=sign,
+                private_key_path=private_key,
+                **({"sig_validity_seconds": sig_validity} if sig_validity is not None else {}),
+                sig_kid=sig_kid,
+                allow_underscore_target=allow_underscore_target,
+                publish_walkable_alias=walkable,
+            )
         )
-    )
+    except _InputError as exc:
+        # Bad input (agent name, target, capabilities, ...): one line, no traceback.
+        # The message carries user input; escape it so "[bold]x" can't
+        # restyle the output or raise MarkupError.
+        from rich.markup import escape
+
+        error_console.print(f"[red]✗ {escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
 
     if result.success:
         console.print("[green]✓ Agent published successfully![/green]\n")

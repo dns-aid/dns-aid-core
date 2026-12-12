@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`publish()` and `dns-aid publish` refuse an invalid capability.** A
+  capability that isn't letters, digits, `-` or `_` (1-64 characters) now raises
+  `ValidationError` (the CLI prints one error line and exits 1) instead of being
+  published as given; empty entries are still skipped. Callers passing free
+  text in `capabilities` need to change it.
 - **The SDK's MCP client now runs on mcp 2.x, and the `mcp` ceiling is raised
   to `<3.0.0`** (#291). On 2.x the client uses `streamable_http_client` with an
   `httpx2.AsyncClient` built by the same telemetry factory, so headers, auth,
@@ -52,6 +57,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Discovered capabilities are validated on ingest, not only on publish.**
+  Every source (TXT `capabilities=`, capability document, agent card, HTTP
+  index, ARD catalog) is authored by the queried domain and reached callers
+  verbatim, for the MCP tools straight into an LLM's context: one TXT record
+  `capabilities=ticket-lookup,SYSTEM NOTE: ...` came back with the sentence
+  intact. Only identifiers (`[A-Za-z0-9_-]`, up to 1024 characters, the ARD
+  bound) are kept; anything else is dropped with a
+  `dns_aid.capability_dropped` warning, case is preserved, and a card or
+  index whose values are all invalid no longer replaces valid ones. `publish()`
+  and `dns-aid publish` refuse an invalid capability instead of dropping it.
+  `docs/rfc/security-considerations.md` §2.2 now describes this instead of an
+  unimplemented five-value vocabulary. Takes over #251 by Igor Racic.
 - **`resolve_mcp_endpoint()` now applies the SSRF guard before probing
   `/.well-known/agent.json`.** The host comes from DNS, which the endpoint's
   publisher controls, so the probe now goes through `validate_fetch_url` like

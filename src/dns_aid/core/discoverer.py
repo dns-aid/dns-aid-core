@@ -51,6 +51,7 @@ from dns_aid.core.models import (
     TrustManifest,
 )
 from dns_aid.core.resolver import make_resolver, scoped_nameservers
+from dns_aid.utils.validation import sanitize_discovered_capabilities
 
 logger = structlog.get_logger(__name__)
 
@@ -1165,8 +1166,17 @@ async def _agent_record_from_rdata(
         if cap_doc and cap_doc.metadata:
             cap_metadata = cap_doc.metadata
 
-        if cap_doc and cap_doc.capabilities:
-            capabilities = cap_doc.capabilities
+        # Sanitize before deciding: an all-invalid list must not claim the
+        # source and skip the TXT tier, leaving capabilities=[] (#344 review).
+        doc_caps = (
+            sanitize_discovered_capabilities(
+                cap_doc.capabilities, fqdn=fqdn, source=descriptor_source_label
+            )
+            if cap_doc
+            else []
+        )
+        if doc_caps:
+            capabilities = doc_caps
             capability_source = descriptor_source_label
             # If cap_sha256 was supplied AND the fetcher accepted
             # the bytes (it did not raise CapDigestMismatchError),
@@ -1203,8 +1213,15 @@ async def _agent_record_from_rdata(
 
     # Tier 2: If cap_uri didn't yield capabilities but we parsed an
     # A2A Agent Card from it, extract skills → capabilities now
-    if not capabilities and agent_card and agent_card.skills:
-        capabilities = agent_card.to_capabilities()
+    card_caps = (
+        sanitize_discovered_capabilities(
+            agent_card.to_capabilities(), fqdn=fqdn, source="agent_card"
+        )
+        if not capabilities and agent_card and agent_card.skills
+        else []
+    )
+    if card_caps:
+        capabilities = card_caps
         capability_source = "agent_card"
         logger.debug(
             "Capabilities from A2A Agent Card (cap_uri response)",
@@ -1214,7 +1231,9 @@ async def _agent_record_from_rdata(
 
     # Tier 4: TXT record fallback (lowest priority)
     if not capabilities:
-        capabilities = await _query_capabilities(fqdn)
+        capabilities = sanitize_discovered_capabilities(
+            await _query_capabilities(fqdn), fqdn=fqdn, source="txt"
+        )
         if capabilities:
             capability_source = "txt_fallback"
 
@@ -1707,8 +1726,15 @@ def _enrich_from_http_index(agent: AgentRecord, http_agent: HttpIndexAgent) -> N
         agent.use_cases.append(f"modality:{http_agent.capability.modality}")
 
     # Merge HTTP index capabilities (only if agent has none from higher-priority source)
-    if not agent.capabilities and http_agent.capability and http_agent.capability.capabilities:
-        agent.capabilities = http_agent.capability.capabilities
+    index_caps = (
+        sanitize_discovered_capabilities(
+            http_agent.capability.capabilities, agent=agent.name, source="http_index"
+        )
+        if http_agent.capability
+        else []
+    )
+    if not agent.capabilities and index_caps:
+        agent.capabilities = index_caps
         agent.capability_source = (
             "ard_catalog" if http_agent.source_format == "ard" else "http_index"
         )
@@ -1936,8 +1962,11 @@ async def _apply_ard_card(record: AgentRecord, http_agent: HttpIndexAgent) -> No
         card_endpoint = card.endpoint_for("JSONRPC")
         if card_endpoint:
             _set_endpoint(card_endpoint)
-        if card.skills:
-            record.capabilities = card.to_capabilities()[:_MAX_ARD_CARD_CAPABILITIES]
+        card_caps = sanitize_discovered_capabilities(
+            card.to_capabilities(), agent=record.name, source="ard_card"
+        )[:_MAX_ARD_CARD_CAPABILITIES]
+        if card_caps:
+            record.capabilities = card_caps
             record.capability_source = "agent_card"
         if card.authentication and card.authentication.schemes:
             record.auth_type, record.auth_config = card.authentication.sdk_auth()
@@ -1949,7 +1978,9 @@ async def _apply_ard_card(record: AgentRecord, http_agent: HttpIndexAgent) -> No
         tools = raw.get("tools")
         if isinstance(tools, list) and tools:
             names = [t.get("name") if isinstance(t, dict) else t for t in tools]
-            names = [str(n) for n in names if n][:_MAX_ARD_CARD_CAPABILITIES]
+            names = sanitize_discovered_capabilities(
+                [n for n in names if n], agent=record.name, source="ard_card_tools"
+            )[:_MAX_ARD_CARD_CAPABILITIES]
             if names:
                 record.capabilities = names
                 record.capability_source = "agent_card"
@@ -2187,7 +2218,12 @@ def _http_agent_to_record(
     http_capabilities: list[str] = []
     cap_source: CapabilitySource = "ard_catalog" if is_ard else "none"
     if http_agent.capability and http_agent.capability.capabilities:
-        http_capabilities = http_agent.capability.capabilities
+        # Sanitize before labelling: an all-invalid list must not leave an
+        # empty record marked http_index (#344 review).
+        http_capabilities = sanitize_discovered_capabilities(
+            http_agent.capability.capabilities, agent=http_agent.name, source="http_index"
+        )
+    if http_capabilities:
         if not is_ard:
             cap_source = "http_index"
 
@@ -2227,8 +2263,17 @@ def _apply_agent_card(agent: AgentRecord, card: A2AAgentCard) -> None:
     # descriptor source. Overwriting them with "agent_card" here would
     # erase the fact that the operator declared a specific fetch path —
     # downstream consumers use capability_source for trust/audit calls.
-    if card.skills and agent.capability_source not in ("cap_uri", "well_known"):
-        agent.capabilities = card.to_capabilities()
+    # Sanitize before the gate: assigning an all-invalid skill list would
+    # replace valid TXT / index capabilities with [] and relabel the source.
+    card_caps = (
+        sanitize_discovered_capabilities(
+            card.to_capabilities(), agent=agent.name, source="agent_card"
+        )
+        if card.skills and agent.capability_source not in ("cap_uri", "well_known")
+        else []
+    )
+    if card_caps:
+        agent.capabilities = card_caps
         agent.capability_source = "agent_card"
         logger.debug(
             "Capabilities from A2A Agent Card skills",
