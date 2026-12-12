@@ -12,6 +12,7 @@ Reference: https://google.github.io/A2A/
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
@@ -115,20 +116,71 @@ class A2ASkill:
         )
 
 
+# Card spellings of a scheme -> the SDK auth registry's names. Cards use the
+# OpenAPI names ("apiKey", "http"+"bearer"); the registry is case-sensitive and
+# uses "api_key" / "bearer". Anything else passes through unchanged.
+_SCHEME_ALIASES = {"bearer": "bearer", "apikey": "api_key", "api_key": "api_key"}
+
+# RFC 9110 token, for an API key header name taken from a card.
+_HEADER_NAME = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
+
+
+def _normalize_scheme(kind: str) -> str:
+    return _SCHEME_ALIASES.get(kind.casefold(), kind)
+
+
+def _api_key_placement(inner: dict[str, Any]) -> dict[str, str] | None:
+    """Where an OpenAPI-style apiKey scheme puts the key, as ApiKeyAuthHandler config.
+
+    Only a syntactically valid header name is taken from the card. A card
+    cannot move the key into the URL: ``in: query`` would put the caller's
+    key in proxy and access logs, so it is ignored, as are ``in: cookie``
+    (no handler support) and a bad name. None leaves the handler on its
+    defaults (a header); a caller who wants query placement sets it in
+    ``auth_config`` themselves.
+    """
+    location = str(inner.get("in", inner.get("location", ""))).casefold()
+    name = inner.get("name")
+    if not isinstance(name, str):
+        return None
+    if location == "header" and _HEADER_NAME.match(name):
+        return {"location": "header", "header_name": name}
+    return None
+
+
 @dataclass
 class A2AAuthentication:
     """Authentication requirements for the agent."""
 
     schemes: list[str] = field(default_factory=list)
     credentials: str | None = None
+    # Placement of the first apiKey scheme (header/query name), if the card
+    # declared a usable one. Feeds ApiKeyAuthHandler; see sdk_auth().
+    api_key: dict[str, str] | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> A2AAuthentication:
         """Parse the 0.2 `authentication` object."""
-        return cls(
-            schemes=data.get("schemes", []),
-            credentials=data.get("credentials"),
-        )
+        raw = data.get("schemes", [])
+        schemes: list[str] = []
+        for kind in raw if isinstance(raw, list) else []:
+            if isinstance(kind, str) and (kind := _normalize_scheme(kind)) not in schemes:
+                schemes.append(kind)
+        return cls(schemes=schemes, credentials=data.get("credentials"))
+
+    def sdk_auth(self) -> tuple[str | None, dict[str, Any] | None]:
+        """The ``(auth_type, auth_config)`` an AgentRecord should carry for this card.
+
+        The type is the first declared scheme. The config lists every scheme
+        and, for api_key, only where the key goes; it never carries a token URL
+        or other endpoint a card could use to redirect a secret.
+        """
+        if not self.schemes:
+            return None, None
+        config: dict[str, Any] = {"schemes": list(self.schemes)}
+        if self.schemes[0] == "api_key" and self.api_key:
+            config.update(self.api_key)
+        return self.schemes[0], config
 
     @classmethod
     def from_security_schemes(cls, schemes: dict[str, Any]) -> A2AAuthentication:
@@ -142,6 +194,7 @@ class A2AAuthentication:
         """
         found: list[str] = []
         credentials: str | None = None
+        api_key: dict[str, str] | None = None
         for entry in schemes.values():
             if not isinstance(entry, dict):
                 continue
@@ -160,6 +213,10 @@ class A2AAuthentication:
                 and str(inner.get("scheme", "")).casefold() == "bearer"
             ):
                 kind = "bearer"
+            if isinstance(kind, str):
+                kind = _normalize_scheme(kind)
+                if kind == "api_key" and api_key is None:
+                    api_key = _api_key_placement(inner)
             if kind and kind not in found:
                 found.append(kind)
             for url_field in ("tokenUrl", "openIdConnectUrl", "authorizationUrl"):
@@ -171,7 +228,7 @@ class A2AAuthentication:
                     if isinstance(flow, dict) and isinstance(flow.get("tokenUrl"), str):
                         credentials = flow["tokenUrl"]
                         break
-        return cls(schemes=found, credentials=credentials)
+        return cls(schemes=found, credentials=credentials, api_key=api_key)
 
 
 @dataclass
@@ -372,6 +429,46 @@ class A2AAgentCard:
     def to_capabilities(self) -> list[str]:
         """Convert skills to DNS-AID capability format (skill IDs)."""
         return self.skill_ids
+
+    def endpoint_for(self, binding: str | None = None) -> str | None:
+        """The https endpoint this card advertises for *binding*, or None.
+
+        Candidates, in order: the top-level ``url`` (the 0.2/0.3 shape), whose
+        binding is ``preferredTransport`` and defaults to ``JSONRPC`` per the
+        0.3 spec; then each ``supportedInterfaces`` / ``additionalInterfaces``
+        entry with its ``protocolBinding``. Only https URLs count.
+
+        A2A 1.0 removed the top-level ``url`` from ``AgentCard`` and made
+        ``supportedInterfaces`` the required carrier of every endpoint
+        (``a2a.proto``, ``AgentCard`` field 3), so a conformant 1.0 card
+        resolves only through the list. The list is ordered and "the first
+        entry is preferred", per the same field's comment.
+
+        Args:
+            binding: Transport binding the caller speaks, e.g. ``"JSONRPC"``,
+                compared case-insensitively. When given, only a candidate with
+                that binding is returned: handing a JSON-RPC client a gRPC or
+                HTTP+JSON URL is worse than falling back to the endpoint it
+                already has. When None, the first candidate wins.
+
+        Returns:
+            An https URL, or None when no candidate matches.
+        """
+        candidates: list[tuple[str, str | None]] = []
+        if isinstance(self.url, str) and self.url.startswith("https://"):
+            candidates.append((self.url, self.preferred_transport or "JSONRPC"))
+        candidates.extend(
+            (i.url, i.protocol_binding)
+            for i in self.interfaces
+            if isinstance(i.url, str) and i.url.startswith("https://")
+        )
+        if binding is None:
+            return candidates[0][0] if candidates else None
+        wanted = binding.casefold()
+        for url, candidate_binding in candidates:
+            if (candidate_binding or "").casefold() == wanted:
+                return url
+        return None
 
     def to_publish_params(
         self,

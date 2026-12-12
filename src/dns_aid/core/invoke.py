@@ -479,6 +479,47 @@ class ResolvedAgent:
     skills: list[str] = field(default_factory=list)
     resolved_via: str = "direct"  # "direct", "agent_card", "dns_discover"
     agent_record: AgentRecord | None = None  # AgentRecord when available from DNS discovery
+    # Auth the agent card declares, set only when resolved from the card with no
+    # DNS-discovered record (``agent_record`` is None). Lets the SDK path apply
+    # caller-supplied credentials instead of building a record with no auth_type.
+    auth_type: str | None = None
+    auth_config: dict | None = None
+
+
+def _card_auth(card: object) -> tuple[str | None, dict | None]:
+    """The auth type and config an A2A agent card declares, or ``(None, None)``.
+
+    Same mapping discovery uses (``A2AAuthentication.sdk_auth``), so a call made
+    with only an endpoint authenticates the same way a discovered agent does.
+    """
+    sdk_auth = getattr(getattr(card, "authentication", None), "sdk_auth", None)
+    return sdk_auth() if callable(sdk_auth) else (None, None)
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _same_origin(a: str, b: str) -> bool:
+    """True when two URLs share scheme, host and port (RFC 6454 origin).
+
+    Gates whether ``resolve_a2a_endpoint`` may swap the endpoint it was given
+    for the ``url`` an agent card declares. Credentials go to whatever endpoint
+    comes back, so a card must not be able to move the call to plain http, to
+    another port, or to another host, even when the hostname matches.
+    """
+    pa, pb = urlparse(a), urlparse(b)
+    try:
+        port_a = pa.port or _DEFAULT_PORTS.get(pa.scheme.lower())
+        port_b = pb.port or _DEFAULT_PORTS.get(pb.scheme.lower())
+    except ValueError:  # malformed port
+        return False
+    if not pa.hostname or not pb.hostname or port_a is None:
+        return False
+    return (
+        pa.scheme.lower() == pb.scheme.lower()
+        and pa.hostname.lower() == pb.hostname.lower()
+        and port_a == port_b
+    )
 
 
 async def resolve_a2a_endpoint(
@@ -491,7 +532,8 @@ async def resolve_a2a_endpoint(
 
     Resolution chain (most to least authoritative):
     1. If ``domain`` + ``name`` given: DNS discover → get endpoint from SVCB
-    2. Fetch agent card from ``/.well-known/agent-card.json`` → use ``card.url``
+    2. Fetch agent card from ``/.well-known/agent-card.json`` → use its JSONRPC
+       endpoint (``card.endpoint_for("JSONRPC")``) when it has the same origin
     3. Fall back to the raw ``endpoint`` as-is
 
     The agent card provides the canonical URL the agent actually listens on,
@@ -516,23 +558,28 @@ async def resolve_a2a_endpoint(
                 )
 
                 # Try to fetch agent card for metadata (name, skills, description).
-                # Use card.url ONLY if it shares the same host as the DNS endpoint,
-                # otherwise it may be an internal URL (e.g., Bedrock AgentCore runtime)
-                # that isn't publicly reachable via the same proxy/CDN.
+                # Use the card's endpoint ONLY if it has the same origin as the DNS endpoint.
+                # Otherwise it may be an internal URL (e.g., Bedrock AgentCore
+                # runtime) that isn't reachable via the same proxy/CDN, or a
+                # downgrade to http / another port that the record's credentials
+                # would then be sent to.
                 card = await fetch_agent_card(discovered_endpoint, timeout=5.0)
                 if card:
-                    card_host = urlparse(card.url).hostname if card.url else None
-                    dns_host = urlparse(discovered_endpoint).hostname
-                    use_card_url = card_host == dns_host if card_host else False
-                    if not use_card_url and card_host:
+                    # endpoint_for falls back to supportedInterfaces when the
+                    # card has no top-level url (every A2A 1.0 card). JSONRPC
+                    # only, because the SDK and _invoke_raw_a2a speak JSON-RPC;
+                    # a card with no JSONRPC endpoint keeps the DNS endpoint.
+                    card_url = card.endpoint_for("JSONRPC")
+                    use_card_url = bool(card_url) and _same_origin(card_url, discovered_endpoint)
+                    if not use_card_url and card_url:
                         logger.debug(
-                            "resolve.card_host_mismatch",
-                            card_host=card_host,
-                            dns_host=dns_host,
+                            "resolve.card_origin_mismatch",
+                            card_url=card_url,
+                            dns_endpoint=discovered_endpoint,
                         )
 
                     return ResolvedAgent(
-                        endpoint=card.url if use_card_url else discovered_endpoint,
+                        endpoint=card_url if use_card_url else discovered_endpoint,
                         agent_name=card.name,
                         agent_description=card.description,
                         skills=[s.name for s in card.skills],
@@ -558,21 +605,33 @@ async def resolve_a2a_endpoint(
         )
 
     # Path 2: Fetch agent card from the given endpoint for metadata.
-    # Use card.url only if it matches the host we were given.
+    # Use the card's own endpoint only if it has the same origin as the
+    # endpoint we were given: the card's declared auth is applied to the
+    # returned endpoint, so a card saying http://same-host:8080 must not pull
+    # the caller's token there.
     normalized = normalize_endpoint(endpoint)
     try:
         card = await fetch_agent_card(normalized, timeout=5.0)
         if card:
-            card_host = urlparse(card.url).hostname if card.url else None
-            given_host = urlparse(normalized).hostname
-            use_card_url = card_host == given_host if card_host else False
+            # JSONRPC only, as above: no JSONRPC endpoint keeps the given one.
+            card_url = card.endpoint_for("JSONRPC")
+            use_card_url = bool(card_url) and _same_origin(card_url, normalized)
+            if not use_card_url and card_url:
+                logger.debug(
+                    "resolve.card_origin_mismatch",
+                    card_url=card_url,
+                    given_endpoint=normalized,
+                )
 
+            card_auth_type, card_auth_config = _card_auth(card)
             return ResolvedAgent(
-                endpoint=card.url if use_card_url else normalized,
+                endpoint=card_url if use_card_url else normalized,
                 agent_name=card.name,
                 agent_description=card.description,
                 skills=[s.name for s in card.skills],
                 resolved_via="agent_card",
+                auth_type=card_auth_type,
+                auth_config=card_auth_config,
             )
     except Exception:
         pass  # Fall through to direct endpoint
@@ -655,6 +714,8 @@ async def send_a2a_message(
             caller_id=caller_id,
             agent_record=resolved.agent_record,
             credentials=credentials,
+            auth_type=resolved.auth_type,
+            auth_config=resolved.auth_config,
             policy_uri=policy_uri,
         )
     else:
