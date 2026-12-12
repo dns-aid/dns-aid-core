@@ -39,6 +39,7 @@ from datetime import UTC
 
 import dns.asyncresolver
 import dns.flags
+import dns.name
 import dns.rdatatype
 import dns.resolver
 import httpx
@@ -455,16 +456,21 @@ async def _is_zone_apex(resolver: dns.asyncresolver.Resolver, name: str) -> bool
     Return whether ``name`` owns an SOA record, i.e. is the apex of a zone.
 
     True if it does. False only when the DNS says so: the name has no SOA
-    (NoAnswer) or does not exist (NXDOMAIN). None when the query failed in
-    any other way (timeout, SERVFAIL), because then the answer is unknown.
+    (NoAnswer), does not exist (NXDOMAIN), or is an alias. None when the
+    query failed in any other way (timeout, SERVFAIL), because then the
+    answer is unknown.
+
+    A CNAME at ``name`` makes the resolver follow it, so the SOA in the
+    answer can belong to the target zone. Only an SOA owned by ``name``
+    itself makes it an apex.
     """
     try:
-        await resolver.resolve(name, "SOA")
+        answer = await resolver.resolve(name, "SOA")
     except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
         return False
     except Exception:
         return None
-    return True
+    return answer.rrset is not None and answer.rrset.name == dns.name.from_text(name)
 
 
 async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:

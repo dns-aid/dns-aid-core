@@ -105,9 +105,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the walk stops there rather than treat the name as inside a zone, so a DNS
   failure leaves the detail empty instead of reporting a parent zone. An
   unsigned zone now reports no algorithm, chain depth 0 and no NSEC3.
-  `security_score` does not use these
-  fields and is unchanged.
+  `security_score` does not use these fields and is unchanged.
   ([#306](https://github.com/dns-aid/dns-aid-core/issues/306))
+- **`dns-aid verify` no longer takes an agent name that is a CNAME for a zone
+  apex.** The SOA query follows the CNAME, so an agent name aliased to another
+  zone's apex passed the apex check, and the detail described the alias
+  target's zone. Only an SOA owned by the queried name now counts, so the walk
+  goes on to the zone that holds the CNAME. Follow-up to
+  [#342](https://github.com/dns-aid/dns-aid-core/pull/342).
 - **`dns-aid discover --require-dnssec` reports a refusal as an error, not a
   traceback.** When the DNSSEC requirement refused one or more agents, the CLI
   let `DNSSECError` propagate, printing a full Python traceback and, with
