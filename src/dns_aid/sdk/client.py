@@ -296,6 +296,23 @@ class AgentClient:
                 NOT included in the error message (FR-005).
         """
         auth_type = getattr(agent, "auth_type", None)
+        # Credentials supplied for an agent whose auth type is unknown would be
+        # dropped silently and the call would go out unauthenticated. An explicit
+        # "none" is a real declaration; an unset auth_type is not, so say so.
+        # A credential_provider is meant to be passed on every call and decide
+        # per agent, so skipping it for an agent with no auth is routine: debug.
+        if not auth_type and credentials:
+            logger.warning(
+                "sdk.credentials_ignored",
+                agent_fqdn=agent.fqdn,
+                reason="agent has no auth_type, so supplied credentials were not applied",
+            )
+        elif not auth_type and credential_provider is not None:
+            logger.debug(
+                "sdk.credential_provider_skipped",
+                agent_fqdn=agent.fqdn,
+                reason="agent has no auth_type",
+            )
         # FR-008: short-circuit before the provider is awaited when the target
         # declares no authentication.
         if not auth_type or auth_type == "none":
