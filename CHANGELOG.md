@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **TXT-record fallback for SVCB-less DNS (experimental, opt-in).** With
+  `DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1`, a backend with `supports_svcb=False`
+  publishes a `v=1 target=... port=...` TXT record instead of SVCB, and
+  discovery reads one when every SVCB owner (flat, then legacy -01) returns
+  NoAnswer/NXDOMAIN. It shares the SVCB path's descriptor safeguards (fetch
+  budget, `cap-sha256` refusal, well-known fallback, `cap_metadata`), honours
+  `strict_protocol`, refuses more than one `v=1` RR at an owner, and rejects
+  duplicate keys, bodies over 4 KiB, and malformed ports and IP hints. Off by default on both sides: in shared zones
+  more parties can write TXT than SVCB, and `require_dnssec` does not stop a
+  legitimate TXT writer. Wire format in `docs/rfc/wire-format.abnf`.
 - **`SDKConfig.verify_freshness_seconds`** (env `DNS_AID_VERIFY_FRESHNESS_SECONDS`,
   default 0 = off). `invoke()` re-resolves an agent discovered longer ago than
   this and refuses the call (`error_type="stale_record"`) if its target, port
@@ -94,6 +104,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **TXT values are escaped and split at 255 octets on every backend.** DDNS,
+  Route 53 and Cloud DNS wrapped each value as one quoted string, so a value
+  over 255 octets was refused and one containing `"` split into several
+  strings; Cloudflare and Akamai escaped but did not split. All five now use a
+  shared encoder that escapes `\` and `"` and splits long values into several
+  strings of one RR without cutting a UTF-8 character. Short values without
+  quotes encode exactly as before.
+- **TXT ownership no longer claims SPF, DKIM or DMARC records.** A TXT RR whose
+  first key was one the write itself set counted as DNS-AID's, so writing a
+  `v=1` fallback body would have deleted `v=spf1`, `v=DKIM1`, `v=DMARC1` and
+  similar records at the same owner. An RR under the `v` key is now DNS-AID's
+  only when it parses as a v=1 fallback record.
 - **`dns-aid verify` reports DNSSEC detail for the agent's own zone, not a
   parent's.** `_check_dnssec_detail` walked up the name and took the DNSKEY
   algorithm, NSEC3PARAM and DS records from whichever ancestor answered, so an

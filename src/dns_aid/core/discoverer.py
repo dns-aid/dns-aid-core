@@ -771,21 +771,41 @@ async def _query_owner_agents(
         try:
             answers = await _try(fqdn)
         except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-            if legacy_fqdn is None:
-                return []
-            try:
-                logger.warning(
-                    "Flat FQDN returned no answer; serving legacy -01 fallback",
-                    fqdn=fqdn,
-                    legacy_fqdn=legacy_fqdn,
-                    note="caller will receive legacy_resolved=True on this record",
+            answers = None
+            if legacy_fqdn is not None:
+                try:
+                    logger.warning(
+                        "Flat FQDN returned no answer; serving legacy -01 fallback",
+                        fqdn=fqdn,
+                        legacy_fqdn=legacy_fqdn,
+                        note="caller will receive legacy_resolved=True on this record",
+                    )
+                    answers = await _try(legacy_fqdn)
+                    # Hand the legacy FQDN downstream so logging is accurate.
+                    fqdn = legacy_fqdn
+                    resolved_via_legacy = True
+                except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+                    answers = None
+            if answers is None:
+                # Last-resort tier: TXT-encoded fallback for DNS providers that
+                # can't serve SVCB. Only once every SVCB owner is dry, flat
+                # then legacy -01: a TXT record never overrides an SVCB record,
+                # so someone who can only write TXT at the flat name cannot
+                # shadow an agent whose real SVCB lives at the legacy name.
+                txt_agent = await _try_txt_fallback(
+                    resolver, fqdn, name, domain, protocol, strict_protocol=strict_protocol
                 )
-                answers = await _try(legacy_fqdn)
-                # Hand the legacy FQDN downstream so logging is accurate.
-                fqdn = legacy_fqdn
-                resolved_via_legacy = True
-            except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
-                return []
+                if txt_agent is None and legacy_fqdn is not None:
+                    txt_agent = await _try_txt_fallback(
+                        resolver,
+                        legacy_fqdn,
+                        name,
+                        domain,
+                        protocol,
+                        legacy_resolved=True,
+                        strict_protocol=strict_protocol,
+                    )
+                return [txt_agent] if txt_agent is not None else []
 
         service_rdatas = await _service_mode_rdatas(resolver, answers, fqdn)
         # RFC 9460 §8: a client MUST ignore an RR whose ``mandatory`` list
@@ -1029,6 +1049,208 @@ async def _agent_record_from_rdata(
     # fails if a key is added to the map without being wired up.
     sig = custom_params.get("sig")
 
+    # Capability tiers (descriptor fetch, agent card, TXT); shared
+    # with the TXT fallback path. None means refuse (digest mismatch).
+    descriptor = await _resolve_descriptor(fqdn, target, cap_uri, cap_sha256, well_known_path)
+    if descriptor is None:
+        return None
+    capabilities = descriptor.capabilities
+    capability_source = descriptor.capability_source
+    agent_card = descriptor.agent_card
+    cap_sha256_applied = descriptor.cap_sha256_applied
+    cap_metadata = descriptor.cap_metadata
+
+    return AgentRecord(
+        name=name,
+        domain=domain,
+        protocol=protocol,
+        target_host=target,
+        port=port,
+        ipv4_hint=ipv4_hint,
+        ipv6_hint=ipv6_hint,
+        capabilities=capabilities,
+        legacy_resolved=resolved_via_legacy,
+        cap_uri=cap_uri,
+        cap_sha256=cap_sha256,
+        cap_sha256_verified=cap_sha256_applied,
+        cap_metadata=cap_metadata,
+        well_known_path=well_known_path,
+        bap=bap,
+        policy_uri=policy_uri,
+        realm=realm,
+        connect_class=connect_class,
+        connect_meta=connect_meta,
+        enroll_uri=enroll_uri,
+        sig=sig,
+        capability_source=capability_source,
+        endpoint_source="dns_svcb",  # Endpoint resolved via DNS SVCB lookup
+        agent_card=agent_card,
+    )
+
+
+# Derive the recognised DNS-AID SvcParamKey name set from the
+# single source of truth in models.py so adding a new key in one
+# place (DNS_AID_KEY_MAP) automatically updates the parser. Earlier
+# this was a literal set hand-maintained here, so adding a key meant
+# editing three different files.
+from dns_aid.core.models import DNS_AID_KEY_MAP, DNS_AID_KEY_MAP_REVERSE  # noqa: E402
+
+_DNS_AID_KEY_NAMES: frozenset[str] = frozenset(DNS_AID_KEY_MAP.keys())
+
+
+def _well_known_from_rdata(rdata: Any, fqdn: str, text_value: str | None) -> str | None:
+    """The record's ``well-known`` suffix, decoded from the raw SvcParam bytes.
+
+    Handles both the plain string DNS-AID publishes and the
+    draft-mk-dnsop-svcb-well-known-01 length-prefixed list (#317); with
+    several suffixes the first one that validates is used. The text
+    rendering is only a fallback for rdata without raw params. An
+    undecodable or invalid value is logged and treated as absent: the
+    record is kept, its descriptor just isn't fetched.
+    """
+    from dns_aid.core.well_known import WellKnownDecodeError, read_well_known
+    from dns_aid.utils.validation import ValidationError, validate_well_known_path
+
+    try:
+        suffixes = read_well_known(rdata)
+    except WellKnownDecodeError as exc:
+        logger.warning(
+            "well-known SvcParamKey undecodable — skipping descriptor fetch",
+            fqdn=fqdn,
+            reason=str(exc),
+        )
+        return None
+    if suffixes is None:
+        suffixes = [text_value] if text_value else []
+    for suffix in suffixes:
+        try:
+            validate_well_known_path(suffix)
+        except ValidationError:
+            continue
+        return suffix
+    if suffixes:
+        # Keep the record, skip only the descriptor fetch. Passing the invalid
+        # value on made AgentRecord validation reject it, which dropped the
+        # whole agent with nothing above debug level.
+        logger.warning(
+            "well-known SvcParamKey rejected — skipping descriptor fetch",
+            fqdn=fqdn,
+            well_known=suffixes,
+        )
+    return None
+
+
+# SvcParamKeys this client implements, for the RFC 9460 §8 mandatory check.
+# ech (5) and dohpath (7) are parsed by dnspython but not acted on, so a record
+# that makes them mandatory is skipped, as the RFC requires.
+_RFC9460_KEY_NAMES: dict[str, str] = {
+    "key0": "mandatory",
+    "key1": "alpn",
+    "key2": "no-default-alpn",
+    "key3": "port",
+    "key4": "ipv4hint",
+    "key5": "ech",
+    "key6": "ipv6hint",
+    "key7": "dohpath",
+}
+_SUPPORTED_MANDATORY_KEYS: frozenset[str] = (
+    frozenset(_RFC9460_KEY_NAMES.values()) - {"ech", "dohpath"}
+) | frozenset(DNS_AID_KEY_MAP)
+
+
+def _unsupported_mandatory_keys(svcb_text: str) -> list[str]:
+    """Keys in the record's ``mandatory`` list that this client does not implement.
+
+    Keys are compared by name; ``keyNNNNN`` forms are mapped to names first
+    (RFC 9460 keys and the DNS-AID keys in ``DNS_AID_KEY_MAP``).
+    """
+    try:
+        parts = shlex.split(svcb_text)
+    except ValueError:
+        return []
+    for part in parts:
+        key, sep, value = part.partition("=")
+        if not sep or key.strip().lower() != "mandatory":
+            continue
+        listed = [k.strip().lower() for k in value.split(",") if k.strip()]
+        names = [_RFC9460_KEY_NAMES.get(k, DNS_AID_KEY_MAP_REVERSE.get(k, k)) for k in listed]
+        return [k for k in names if k not in _SUPPORTED_MANDATORY_KEYS]
+    return []
+
+
+def _skip_for_unsupported_mandatory(rdata: Any, fqdn: str) -> bool:
+    """True (and logged) when ``rdata`` makes a key mandatory that we don't implement."""
+    unsupported = _unsupported_mandatory_keys(str(rdata))
+    if unsupported:
+        logger.warning(
+            "Skipping SVCB record with unsupported mandatory keys",
+            fqdn=fqdn,
+            unsupported_keys=unsupported,
+        )
+    return bool(unsupported)
+
+
+def _parse_svcb_custom_params(svcb_text: str) -> dict[str, str]:
+    """Parse DNS-AID custom params from an SVCB record's text rendering.
+
+    Accepts both human-readable string names and RFC 9460 keyNNNNN form:
+
+    - String form: ``cap="https://..." bap="mcp=1.0" realm="demo"``
+    - Numeric form: ``key65400="https://..." key65402="mcp=1.0"``
+
+    The recognised name set is derived from
+    ``dns_aid.core.models.DNS_AID_KEY_MAP`` at module load so this
+    stays in lock-step with publishing.
+    """
+    custom_params: dict[str, str] = {}
+
+    try:
+        parts = shlex.split(svcb_text)
+    except ValueError:
+        return custom_params
+
+    for part in parts:
+        if "=" not in part:
+            continue
+        key, _, value = part.partition("=")
+        key = key.strip().lower()
+
+        # Normalize keyNNNNN to string name
+        if key in DNS_AID_KEY_MAP_REVERSE:
+            key = DNS_AID_KEY_MAP_REVERSE[key]
+
+        if key in _DNS_AID_KEY_NAMES:
+            custom_params[key] = value
+
+    return custom_params
+
+
+@dataclass
+class _Descriptor:
+    """What the capability-document tiers resolved for one record."""
+
+    capabilities: list[str]
+    capability_source: CapabilitySource
+    agent_card: A2AAgentCard | None
+    cap_sha256_applied: bool
+    cap_metadata: dict[str, Any]
+
+
+async def _resolve_descriptor(
+    fqdn: str,
+    target: str,
+    cap_uri: str | None,
+    cap_sha256: str | None,
+    well_known_path: str | None,
+) -> _Descriptor | None:
+    """Run the capability tiers (descriptor fetch, agent card, TXT) for a record.
+
+    Shared by the SVCB path and the TXT fallback so both apply the same
+    safeguards: the per-agent fetch budget, the ``cap-sha256`` pin (a
+    mismatch refuses the record), the well-known fallback, ``cap_metadata``
+    and the dangling-pin warning. Returns None when the record must be
+    refused (digest mismatch).
+    """
     # Descriptor-fetch precedence (local dns-aid-core convention,
     # NOT spec-mandated — draft §6.1 names only well-known as the
     # source). When both `cap` and `well-known` are present we
@@ -1238,169 +1460,190 @@ async def _agent_record_from_rdata(
             warning_class="dns_aid.dangling_cap_sha256",
         )
 
-    return AgentRecord(
-        name=name,
-        domain=domain,
-        protocol=protocol,
-        target_host=target,
-        port=port,
-        ipv4_hint=ipv4_hint,
-        ipv6_hint=ipv6_hint,
+    return _Descriptor(
         capabilities=capabilities,
-        legacy_resolved=resolved_via_legacy,
-        cap_uri=cap_uri,
-        cap_sha256=cap_sha256,
-        cap_sha256_verified=cap_sha256_applied,
-        cap_metadata=cap_metadata,
-        well_known_path=well_known_path,
-        bap=bap,
-        policy_uri=policy_uri,
-        realm=realm,
-        connect_class=connect_class,
-        connect_meta=connect_meta,
-        enroll_uri=enroll_uri,
-        sig=sig,
         capability_source=capability_source,
-        endpoint_source="dns_svcb",  # Endpoint resolved via DNS SVCB lookup
         agent_card=agent_card,
+        cap_sha256_applied=cap_sha256_applied,
+        cap_metadata=cap_metadata,
     )
 
 
-# Derive the recognised DNS-AID SvcParamKey name set from the
-# single source of truth in models.py so adding a new key in one
-# place (DNS_AID_KEY_MAP) automatically updates the parser. Earlier
-# this was a literal set hand-maintained here, so adding a key meant
-# editing three different files.
-from dns_aid.core.models import DNS_AID_KEY_MAP, DNS_AID_KEY_MAP_REVERSE  # noqa: E402
+async def _try_txt_fallback(
+    resolver: dns.asyncresolver.Resolver,
+    fqdn: str,
+    name: str,
+    domain: str,
+    protocol: Protocol,
+    *,
+    legacy_resolved: bool = False,
+    strict_protocol: bool = False,
+) -> AgentRecord | None:
+    """Last-resort TXT-encoded fallback when SVCB / HTTPS RR aren't available.
 
-_DNS_AID_KEY_NAMES: frozenset[str] = frozenset(DNS_AID_KEY_MAP.keys())
+    Used by ``_query_single_agent`` when the authoritative DNS server doesn't
+    expose SVCB (older DNS appliances, smaller hosted providers, self-hosted
+    DNS that hasn't adopted SVCB yet). Looks for a ``v=1`` agent record
+    encoded inside a TXT RR at the same FQDN the SVCB lookup targeted —
+    the draft-02 flat owner name, or the legacy -01 shape when the caller
+    reached this tier via the opt-in legacy fallback (``legacy_resolved=True``
+    is then stamped on the returned record, mirroring the SVCB path).
 
+    Returns a complete :class:`AgentRecord` when a v=1 fallback record is
+    present and parses cleanly. Returns ``None`` when:
 
-def _well_known_from_rdata(rdata: Any, fqdn: str, text_value: str | None) -> str | None:
-    """The record's ``well-known`` suffix, decoded from the raw SvcParam bytes.
+    - No TXT records exist at the FQDN
+    - TXT records exist but none carry a v=1 marker (the publisher only
+      writes metadata TXT, no endpoint fallback)
+    - Parsing fails (malformed body, missing required field)
 
-    Handles both the plain string DNS-AID publishes and the
-    draft-mk-dnsop-svcb-well-known-01 length-prefixed list (#317); with
-    several suffixes the first one that validates is used. The text
-    rendering is only a fallback for rdata without raw params. An
-    undecodable or invalid value is logged and treated as absent: the
-    record is kept, its descriptor just isn't fetched.
+    Coexists with metadata TXT (``capabilities=`` and friends) on the same
+    FQDN: parser ignores RRs that lack ``v=`` so they fall through. More than
+    one v=1 RR (out of spec) is refused with a warning, since "the first"
+    would depend on RRset order.
+
+    Mitigates the SVCB-less-DNS reach gap; mirrors the SVCB SvcParam set
+    in TXT key=value form so the consumer parser stays symmetric with
+    :func:`_parse_svcb_custom_params`.
     """
-    from dns_aid.core.well_known import WellKnownDecodeError, read_well_known
-    from dns_aid.utils.validation import ValidationError, validate_well_known_path
+    from dns_aid.core._txt_fallback import parse_txt_fallback, txt_fallback_enabled
+
+    # Opt-in, like publishing: TXT is writable by more parties than SVCB in
+    # shared zones, so it is not read unless the operator turned it on.
+    if not txt_fallback_enabled():
+        return None
 
     try:
-        suffixes = read_well_known(rdata)
-    except WellKnownDecodeError as exc:
+        answers = await resolver.resolve(fqdn, "TXT")
+    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+        return None
+    except Exception as exc:  # noqa: BLE001 — fallback is best-effort
+        logger.debug("txt_fallback.resolve_failed", fqdn=fqdn, error=str(exc))
+        return None
+
+    matches: list[Any] = []
+    for rdata in answers:
+        parsed = parse_txt_fallback(rdata.strings)
+        if parsed is not None:
+            matches.append(parsed)
+
+    if not matches:
+        return None
+    if len(matches) > 1:
+        # "Use the first" would depend on the order the resolver returns the
+        # RRset in; SVCB selection is order-independent on purpose. Refuse.
         logger.warning(
-            "well-known SvcParamKey undecodable — skipping descriptor fetch",
+            "txt_fallback.multiple_records",
             fqdn=fqdn,
-            reason=str(exc),
+            count=len(matches),
+            note="refusing: more than one v=1 record at one FQDN is ambiguous",
         )
         return None
-    if suffixes is None:
-        suffixes = [text_value] if text_value else []
-    for suffix in suffixes:
-        try:
-            validate_well_known_path(suffix)
-        except ValidationError:
-            continue
-        return suffix
-    if suffixes:
-        # Keep the record, skip only the descriptor fetch. Passing the invalid
-        # value on made AgentRecord validation reject it, which dropped the
-        # whole agent with nothing above debug level.
-        logger.warning(
-            "well-known SvcParamKey rejected — skipping descriptor fetch",
+    fallback = matches[0]
+
+    # Cross-validate the parsed ``alpn=`` against the protocol probe the
+    # caller queried with. Under draft-02 the flat owner name carries no
+    # protocol, so the probe is only a placeholder — but a disagreement is
+    # still worth surfacing (hand-edited alpn, or a record reached via the
+    # legacy -01 shape whose ``_{protocol}`` label diverged from the body).
+    # Multi-value alpn (``a2a,h2``) is a list, as on the SVCB path; one
+    # concatenated token would never name a protocol and always fall back
+    # to the probe.
+    alpn_values = [a.strip().lower() for a in (fallback.alpn or "").split(",") if a.strip()]
+    if alpn_values and protocol.value not in alpn_values:
+        # Debug, not warning: under draft-02 the probe is a placeholder, so
+        # this fires on most flat-name lookups.
+        logger.debug(
+            "txt_fallback.alpn_mismatch",
             fqdn=fqdn,
-            well_known=suffixes,
+            probe_protocol=protocol.value,
+            txt_alpn=fallback.alpn,
+            note="record signal wins after reconciliation (draft-02: protocol lives in the record)",
         )
-    return None
 
+    # Mirror the SVCB path exactly: normalize the raw bap value (scalar
+    # draft-02 form; legacy comma lists collapse with a warning) and stamp
+    # the record's true protocol (bap, then alpn) over the query probe so
+    # TXT-sourced records label identically to SVCB-sourced ones and the
+    # JWS binding check (payload.alpn == agent.protocol.value) holds.
+    from dns_aid.core.bap import normalize_bap
 
-# SvcParamKeys this client implements, for the RFC 9460 §8 mandatory check.
-# ech (5) and dohpath (7) are parsed by dnspython but not acted on, so a record
-# that makes them mandatory is skipped, as the RFC requires.
-_RFC9460_KEY_NAMES: dict[str, str] = {
-    "key0": "mandatory",
-    "key1": "alpn",
-    "key2": "no-default-alpn",
-    "key3": "port",
-    "key4": "ipv4hint",
-    "key5": "ech",
-    "key6": "ipv6hint",
-    "key7": "dohpath",
-}
-_SUPPORTED_MANDATORY_KEYS: frozenset[str] = (
-    frozenset(_RFC9460_KEY_NAMES.values()) - {"ech", "dohpath"}
-) | frozenset(DNS_AID_KEY_MAP)
-
-
-def _unsupported_mandatory_keys(svcb_text: str) -> list[str]:
-    """Keys in the record's ``mandatory`` list that this client does not implement.
-
-    Keys are compared by name; ``keyNNNNN`` forms are mapped to names first
-    (RFC 9460 keys and the DNS-AID keys in ``DNS_AID_KEY_MAP``).
-    """
-    try:
-        parts = shlex.split(svcb_text)
-    except ValueError:
-        return []
-    for part in parts:
-        key, sep, value = part.partition("=")
-        if not sep or key.strip().lower() != "mandatory":
-            continue
-        listed = [k.strip().lower() for k in value.split(",") if k.strip()]
-        names = [_RFC9460_KEY_NAMES.get(k, DNS_AID_KEY_MAP_REVERSE.get(k, k)) for k in listed]
-        return [k for k in names if k not in _SUPPORTED_MANDATORY_KEYS]
-    return []
-
-
-def _skip_for_unsupported_mandatory(rdata: Any, fqdn: str) -> bool:
-    """True (and logged) when ``rdata`` makes a key mandatory that we don't implement."""
-    unsupported = _unsupported_mandatory_keys(str(rdata))
-    if unsupported:
-        logger.warning(
-            "Skipping SVCB record with unsupported mandatory keys",
+    bap = normalize_bap(fallback.bap)
+    requested = protocol
+    protocol = _reconcile_protocol(protocol, bap, alpn_values)
+    if strict_protocol and protocol != requested:
+        # Same contract as SVCB selection: discover(name=..., protocol=mcp)
+        # must not hand back an a2a agent from the TXT tier.
+        logger.debug(
+            "txt_fallback.protocol_mismatch",
             fqdn=fqdn,
-            unsupported_keys=unsupported,
+            requested=requested.value,
+            record_protocol=protocol.value,
         )
-    return bool(unsupported)
+        return None
 
+    # Same capability tiers as the SVCB path (fetch budget, cap-sha256 pin,
+    # well-known fallback, cap_metadata, dangling-pin warning). The TXT tier
+    # inside reads ``capabilities=`` metadata strings and ignores the v=1
+    # record itself.
+    descriptor = await _resolve_descriptor(
+        fqdn, fallback.target, fallback.cap, fallback.cap_sha256, fallback.well_known
+    )
+    if descriptor is None:
+        return None  # cap-sha256 mismatch: refuse, exactly like SVCB
 
-def _parse_svcb_custom_params(svcb_text: str) -> dict[str, str]:
-    """Parse DNS-AID custom params from an SVCB record's text rendering.
+    logger.info(
+        "Resolved agent via TXT fallback (SVCB unavailable)",
+        fqdn=fqdn,
+        target=fallback.target,
+        port=fallback.port,
+    )
 
-    Accepts both human-readable string names and RFC 9460 keyNNNNN form:
-
-    - String form: ``cap="https://..." bap="mcp=1.0" realm="demo"``
-    - Numeric form: ``key65400="https://..." key65402="mcp=1.0"``
-
-    The recognised name set is derived from
-    ``dns_aid.core.models.DNS_AID_KEY_MAP`` at module load so this
-    stays in lock-step with publishing.
-    """
-    custom_params: dict[str, str] = {}
+    # TXT bodies are attacker-shapable free text: a record can pass the
+    # wire-format parser yet still trip an AgentRecord field validator
+    # (underscore target, oversized connect-meta, ...). Catch that case
+    # HERE with a specific event so operators can tell "TXT present but
+    # model-invalid" apart from a plain DNS miss — the outer
+    # _query_single_agent handler would otherwise swallow it at debug as
+    # a generic query failure.
+    from pydantic import ValidationError as PydanticValidationError
 
     try:
-        parts = shlex.split(svcb_text)
-    except ValueError:
-        return custom_params
-
-    for part in parts:
-        if "=" not in part:
-            continue
-        key, _, value = part.partition("=")
-        key = key.strip().lower()
-
-        # Normalize keyNNNNN to string name
-        if key in DNS_AID_KEY_MAP_REVERSE:
-            key = DNS_AID_KEY_MAP_REVERSE[key]
-
-        if key in _DNS_AID_KEY_NAMES:
-            custom_params[key] = value
-
-    return custom_params
+        return AgentRecord(
+            name=name,
+            domain=domain,
+            protocol=protocol,
+            target_host=fallback.target,
+            port=fallback.port,
+            ipv4_hint=fallback.ipv4hint,
+            ipv6_hint=fallback.ipv6hint,
+            capabilities=descriptor.capabilities,
+            legacy_resolved=legacy_resolved,
+            cap_uri=fallback.cap,
+            cap_sha256=fallback.cap_sha256,
+            cap_sha256_verified=descriptor.cap_sha256_applied,
+            cap_metadata=descriptor.cap_metadata,
+            well_known_path=fallback.well_known,
+            bap=bap,
+            policy_uri=fallback.policy,
+            realm=fallback.realm,
+            sig=fallback.sig,
+            connect_class=fallback.connect_class,
+            connect_meta=fallback.connect_meta,
+            enroll_uri=fallback.enroll_uri,
+            capability_source=descriptor.capability_source,
+            endpoint_source="dns_txt_fallback",
+            agent_card=descriptor.agent_card,
+        )
+    except PydanticValidationError as exc:
+        logger.warning(
+            "txt_fallback.model_rejected",
+            fqdn=fqdn,
+            target=fallback.target,
+            error=str(exc),
+            note="TXT v=1 record parsed but failed AgentRecord validation; skipping",
+        )
+        return None
 
 
 async def _query_capabilities(fqdn: str) -> list[str]:
