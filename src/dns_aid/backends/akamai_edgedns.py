@@ -34,9 +34,6 @@ from dns_aid.backends.base import DNSBackend
 
 logger = structlog.get_logger(__name__)
 
-# Record types supported by DNS-AID via the Edge DNS API.
-_SUPPORTED_RECORD_TYPES = {"SVCB", "TXT"}
-
 # OS-entropy RNG for retry jitter (satisfies bandit B311; jitter itself is not
 # security-sensitive, but SystemRandom avoids the shared global PRNG state).
 _jitter = random.SystemRandom()

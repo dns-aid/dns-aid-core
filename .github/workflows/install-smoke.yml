@@ -85,7 +85,6 @@ jobs:
       # edgegrid-python, requests, google-auth — are resolved too.
       - name: Install from source with no lockfile
         run: |
-          python -m pip install --upgrade pip
           pip install '.[mcp,cli,route53,akamai-edgedns]'
 
       # Printed before the smoke test so a failure is diagnosable from the log

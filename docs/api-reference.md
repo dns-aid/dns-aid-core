@@ -2050,7 +2050,8 @@ Per-call telemetry captured automatically.
 |-------|------|-------------|
 | `id` | UUID | Unique signal identifier |
 | `agent_fqdn` | str | Agent DNS-AID FQDN |
-| `agent_endpoint` | str | Endpoint URL used |
+| `agent_endpoint` | str | Endpoint URL used. For `AgentClient.invoke()` this is the discovered endpoint |
+| `resolved_endpoint` | str \| None | MCP path resolved at invoke time by `AgentClient.invoke()`, when it differs from `agent_endpoint`; `None` otherwise (HTTPS and A2A never set it) |
 | `protocol` | str | Protocol (mcp, a2a, https) |
 | `method` | str | Method called |
 | `status` | InvocationStatus | success, error, timeout, refused |

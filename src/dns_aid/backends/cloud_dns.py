@@ -20,22 +20,9 @@ from dns_aid.utils.google_auth import get_google_access_token
 
 logger = structlog.get_logger(__name__)
 
-# Standard SVCB SvcParamKeys that Cloud DNS accepts (RFC 9460).
-# Cloud DNS rejects private-use keys (key65280–key65534) with
-# "Invalid value for rrdata".
-# When publishing, custom DNS-AID params are automatically demoted
-# to TXT records so the publish succeeds.
-_CLOUD_DNS_SVCB_KEYS = frozenset(
-    {
-        "mandatory",
-        "alpn",
-        "no-default-alpn",
-        "port",
-        "ipv4hint",
-        "ipv6hint",
-        "ech",
-    }
-)
+# Cloud DNS rejects private-use SVCB keys; demotion of custom DNS-AID params
+# to TXT is handled by DNSBackend.publish_agent (supports_private_svcb_keys=False
+# in base.py).
 
 _SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
 
