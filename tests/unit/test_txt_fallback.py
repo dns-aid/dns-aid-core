@@ -125,6 +125,11 @@ def test_parse_missing_version_returns_none() -> None:
     assert result is None
 
 
+@pytest.mark.parametrize("marker", [b"metadata v=1", b"note=hello v=1", b" v=1", b'"v=1"'])
+def test_parse_requires_leading_version_marker(marker: bytes) -> None:
+    assert parse_txt_fallback([marker, b" target=mcp.example.com"]) is None
+
+
 def test_parse_wrong_version_returns_none() -> None:
     result = parse_txt_fallback([b"v=99 target=mcp.example.com"])
     assert result is None
@@ -138,6 +143,36 @@ def test_parse_missing_target_returns_none() -> None:
 def test_parse_empty_target_returns_none() -> None:
     result = parse_txt_fallback([b"v=1 target="])
     assert result is None
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "https://host.example",
+        "user@host.example",
+        "host.example:8443",
+        "host.example/path",
+        "host.example?query",
+        "host.example#fragment",
+        "host%2eexample",
+        "bad host.example",
+        "bad..example",
+        "-bad.example",
+        "bad-.example",
+        "_bad.example",
+        ".",
+        "x" * 64 + ".example",
+        ".".join(["x" * 63] * 4),
+    ],
+)
+def test_parse_rejects_non_hostname_target(target: str) -> None:
+    assert parse_txt_fallback([f'v=1 target="{target}"'.encode()]) is None
+
+
+def test_parse_absolute_hostname_target() -> None:
+    record = parse_txt_fallback([b"v=1 target=MCP-1.example.com."])
+    assert record is not None
+    assert record.target == "MCP-1.example.com."
 
 
 def test_parse_invalid_utf8_returns_none() -> None:
@@ -267,10 +302,29 @@ def _agent(**overrides: object) -> AgentRecord:
     return AgentRecord(**base)  # type: ignore[arg-type]
 
 
+def test_build_rejects_invalid_hostname() -> None:
+    with pytest.raises(ValueError, match="hostname"):
+        build_txt_fallback(_agent(target_host="agent.example.com/path"))
+
+
 def test_build_minimal() -> None:
     """Default port + no optional params → just v=1 target= alpn=."""
     body = build_txt_fallback(_agent())
     assert body == "v=1 target=mcp.example.com alpn=mcp"
+
+
+def test_build_limits_serialized_utf8_bytes() -> None:
+    # Include the quotes around the value and a multibyte character.
+    prefix = "a " + "界" * 1300
+    size = len(build_txt_fallback(_agent(connect_meta=prefix)).encode())
+    value = prefix + "x" * (MAX_TXT_FALLBACK_BODY_BYTES - size)
+    body = build_txt_fallback(_agent(connect_meta=value))
+    assert len(body.encode()) == 4096
+    assert parse_txt_fallback(_chunk(body)) is not None
+
+    oversized = _agent(connect_meta=value + "x")
+    with pytest.raises(ValueError, match="4096"):
+        build_txt_fallback(oversized)
 
 
 def test_build_omits_default_port() -> None:

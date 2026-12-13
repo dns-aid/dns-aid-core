@@ -1751,17 +1751,20 @@ def _collect_agent_results(results: list[Any]) -> list[AgentRecord]:
     including legacy -01 records that share a flat FQDN but carry different
     protocols in their nested owner name.
     """
-    seen: set[tuple[str, str]] = set()
-    agents: list[AgentRecord] = []
+    selected: dict[tuple[str, str], AgentRecord] = {}
     for r in results:
         if not isinstance(r, AgentRecord):
             continue
         key = (r.fqdn.rstrip(".").lower(), r.protocol.value)
-        if key in seen:
-            continue
-        seen.add(key)
-        agents.append(r)
-    return agents
+        previous = selected.get(key)
+        # A flat TXT hit from one probe can reconcile to the protocol of a
+        # later legacy SVCB/HTTPS hit. Preserve key order, not probe priority.
+        if previous is None or (
+            previous.endpoint_source == "dns_txt_fallback"
+            and r.endpoint_source in ("dns_svcb", "dns_svcb_enriched")
+        ):
+            selected[key] = r
+    return list(selected.values())
 
 
 async def _discover_agents_in_zone(

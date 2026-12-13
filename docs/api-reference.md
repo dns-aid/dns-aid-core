@@ -275,17 +275,21 @@ the same `AgentRecord` (default port 443 is omitted), plus the usual metadata
 TXT values (`capabilities=`, `version=` and so on). Other `v=` TXT records at
 the owner, such as SPF or DKIM, are left alone, and an existing `v=1` record
 is replaced. Without the flag, the backend takes the normal SVCB path, as
-before. Backends that can write SVCB never write the TXT form.
+before. Backends that can write SVCB never write the TXT form. The TXT writer
+rejects non-hostname targets and bodies larger than 4096 UTF-8 bytes before
+writing DNS.
 
 **Discover.** TXT is read only after the flat owner and the legacy -01
 owner both return NoAnswer or NXDOMAIN. A SERVFAIL or timeout stops
 discovery instead, so a TXT record can never override or downgrade an SVCB
-one. The record is refused (the agent is skipped) when:
+one. When different probes return the same agent and protocol, SVCB/HTTPS
+wins over TXT regardless of probe order. Only a leading `v=1` marker counts;
+mentions in descriptions are ignored. The record is refused when:
 
 - more than one `v=1` record sits at the owner
 - any key appears twice, for example `target=a ... target=b`
 - the joined body is over 4096 bytes
-- `port=` or an IP hint is malformed, or `target=` is missing
+- `port=` or an IP hint is malformed, or `target=` is missing or not a DNS hostname
 
 `require_dnssec` applies to the TXT answer, and the descriptor tiers
 (`cap`, `cap-sha256`, well-known, agent card) are shared with the SVCB path,
