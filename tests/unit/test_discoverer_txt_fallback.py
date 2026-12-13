@@ -359,17 +359,41 @@ async def test_txt_fallback_legacy_svcb_beats_flat_txt() -> None:
     assert result.legacy_resolved is True
 
 
+@pytest.mark.parametrize("txt_first", [True, False])
+def test_zone_prefers_legacy_svcb_after_protocol_reconciliation(txt_first: bool) -> None:
+    from dns_aid.core.discoverer import _collect_agent_results
+    from dns_aid.core.models import AgentRecord
+
+    txt = AgentRecord(
+        name="chat",
+        domain="example.com",
+        protocol=Protocol.A2A,
+        target_host="fallback.example.com",
+        endpoint_source="dns_txt_fallback",
+    )
+    svcb = txt.model_copy(
+        update={
+            "target_host": "service.example.com",
+            "endpoint_source": "dns_svcb",
+            "legacy_resolved": True,
+        }
+    )
+    other = txt.model_copy(update={"protocol": Protocol.MCP})
+    probes = [txt, other, svcb] if txt_first else [svcb, other, txt]
+    assert _collect_agent_results(probes) == [svcb, other]
+
+
 @pytest.mark.asyncio
 async def test_txt_fallback_model_invalid_logs_and_returns_none() -> None:
     """Wire-valid but model-invalid TXT → specific warning, graceful None.
 
     TXT bodies are attacker-shapable: a record can pass the wire-format
-    parser yet trip an AgentRecord field validator (here: underscored
-    target_host). That boundary must not crash discovery, and must emit
+    parser yet trip an AgentRecord field validator (here: oversized
+    connect-meta). That boundary must not crash discovery, and must emit
     ``txt_fallback.model_rejected`` so operators can tell it apart from a
     plain DNS miss.
     """
-    txt = _make_txt_answer([[b"v=1 target=_evil.example.com alpn=mcp"]])
+    txt = _make_txt_answer([[b"v=1 target=mcp.example.com connect-meta=" + b"x" * 2049]])
     resolver = _dispatching_resolver(txt=txt)
 
     with (

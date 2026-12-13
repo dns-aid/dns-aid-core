@@ -141,6 +141,12 @@ class TxtFallbackRecord:
 
 
 _PORT_RE = re.compile(r"\d{1,5}")
+_HOST_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def _valid_target(target: str) -> bool:
+    host = target.removesuffix(".")
+    return len(host) <= 253 and all(_HOST_LABEL.fullmatch(label) for label in host.split("."))
 
 
 def _valid_hints(value: str | None, version: int) -> bool:
@@ -168,11 +174,10 @@ def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
     - The joined body is longer than ``MAX_TXT_FALLBACK_BODY_BYTES``
     - Any string is not valid UTF-8
     - ``shlex`` fails to tokenise the body (e.g., unclosed quotes)
-    - No ``v=`` field is present
-    - ``v`` is anything other than ``"1"``
+    - The body does not start with the ``v=1`` marker (case insensitive)
     - Any key appears more than once (``target=a ... target=b`` is ambiguous,
       and refusing it matches the multiple-``v=1`` refusal)
-    - The required ``target=`` field is missing or empty
+    - The required ``target=`` field is missing or not a DNS hostname
     - ``port=`` is not 1-5 digits in 1..65535 (SVCB would reject it too)
     - ``ipv4hint=`` / ``ipv6hint=`` is not a comma-separated list of IPv4 /
       IPv6 addresses
@@ -191,6 +196,10 @@ def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
         body = raw.decode("utf-8")
     except UnicodeDecodeError:
         logger.debug("txt_fallback.invalid_utf8")
+        return None
+
+    # Check the literal discriminator before shlex strips quotes and escapes.
+    if body.partition(" ")[0].lower() != f"{KEY_VERSION}={TXT_FALLBACK_VERSION}":
         return None
 
     try:
@@ -212,18 +221,14 @@ def parse_txt_fallback(strings: Iterable[bytes]) -> TxtFallbackRecord | None:
             return None
         kv[key] = value
 
-    version = kv.get(KEY_VERSION)
-    if version is None:
-        # No version marker → this is not a fallback record. Not an error
-        # condition; the caller may be looking at a metadata TXT.
-        return None
-    if version != TXT_FALLBACK_VERSION:
-        logger.debug("txt_fallback.unsupported_version", version=version)
-        return None
-
     target = kv.get(KEY_TARGET)
     if not target:
         logger.debug("txt_fallback.missing_target")
+        return None
+
+    # Discovery uses this value as a URL host before constructing AgentRecord.
+    if not _valid_target(target):
+        logger.debug("txt_fallback.invalid_target")
         return None
 
     port_raw = kv.get(KEY_PORT)
@@ -274,7 +279,9 @@ def build_txt_fallback(agent: AgentRecord) -> str:
     to its backend as a TXT value. Backends typically chunk into 255-byte
     ``<character-string>`` segments transparently; this builder does not
     perform the chunking itself, so callers retain control of how the
-    backend's TXT-write API expects the input.
+    backend's TXT-write API expects the input. Raises ``ValueError`` when
+    the target is not a hostname or the serialized body exceeds
+    ``MAX_TXT_FALLBACK_BODY_BYTES`` bytes.
 
     Fields that are unset on the AgentRecord are omitted from the output.
     The protocol enum is encoded as ``alpn=`` so the wire shape mirrors a
@@ -286,6 +293,9 @@ def build_txt_fallback(agent: AgentRecord) -> str:
         if _NEEDS_QUOTES.search(text):
             text = '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
         return f"{key}={text}"
+
+    if not _valid_target(agent.target_host):
+        raise ValueError("TXT fallback target must be a DNS hostname")
 
     parts: list[str] = [
         field(KEY_VERSION, TXT_FALLBACK_VERSION),
@@ -317,4 +327,7 @@ def build_txt_fallback(agent: AgentRecord) -> str:
     ]
     parts.extend(field(key, value) for key, value in optional if value)
 
-    return " ".join(parts)
+    body = " ".join(parts)
+    if len(body.encode("utf-8")) > MAX_TXT_FALLBACK_BODY_BYTES:
+        raise ValueError(f"TXT fallback body exceeds {MAX_TXT_FALLBACK_BODY_BYTES} UTF-8 bytes")
+    return body

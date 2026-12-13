@@ -16,7 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   NoAnswer/NXDOMAIN. It shares the SVCB path's descriptor safeguards (fetch
   budget, `cap-sha256` refusal, well-known fallback, `cap_metadata`), honours
   `strict_protocol`, refuses more than one `v=1` RR at an owner, and rejects
-  duplicate keys, bodies over 4 KiB, and malformed ports and IP hints. Off by default on both sides: in shared zones
+  duplicate keys and malformed ports and IP hints. Only a leading `v=1`
+  identifies a fallback record. Reading and writing require a hostname target
+  and at most 4 KiB per body. SVCB/HTTPS wins across protocol probes.
+  Off by default on both sides: in shared zones
   more parties can write TXT than SVCB, and `require_dnssec` does not stop a
   legitimate TXT writer. Wire format in `docs/rfc/wire-format.abnf`.
 - **`SDKConfig.verify_freshness_seconds`** (env `DNS_AID_VERIFY_FRESHNESS_SECONDS`,
