@@ -30,7 +30,11 @@ import dns.resolver
 import structlog
 
 from dns_aid.core.a2a_card import A2AAgentCard, fetch_agent_card
-from dns_aid.core.cap_fetcher import fetch_cap_document
+from dns_aid.core.cap_fetcher import (
+    descriptor_fetch_enabled,
+    fetch_cap_document,
+    scoped_descriptor_fetching,
+)
 from dns_aid.core.catalog_pointer import PointerResolution, resolve_catalog_pointer_detail
 from dns_aid.core.filters import apply_filters
 from dns_aid.core.http_index import (
@@ -372,6 +376,7 @@ def _drop_unverified_off_domain(agents: list[AgentRecord], domain: str) -> list[
 
 
 @scoped_nameservers
+@scoped_descriptor_fetching
 async def discover(
     domain: str,
     protocol: str | Protocol | None = None,
@@ -402,6 +407,7 @@ async def discover(
     require_signature_algorithm: list[str] | None = None,
     allow_legacy: bool | None = None,
     nameservers: str | Sequence[str] | None = None,
+    fetch_descriptors: bool = True,
 ) -> DiscoveryResult:
     """
     Discover AI agents at a domain using DNS-AID protocol.
@@ -460,6 +466,12 @@ async def discover(
             ``IP#port``, an ``https://`` DoH URL, or a list of them. The DNSSEC
             verdicts reported are that resolver's AD bit, so point this at a
             validating resolver you trust. See :mod:`dns_aid.core.resolver`.
+        fetch_descriptors: If False, no capability descriptor (``cap`` URI or
+            well-known) is fetched: no connection is opened to the descriptor
+            host, ``capability_source`` is ``"descriptor_not_fetched"`` and
+            capabilities come from the TXT fallback only. A record whose
+            ``cap-sha256`` would not match is then not detected, so the pin is
+            unverified. Default True.
 
     Returns:
         DiscoveryResult with the post-filter list of agents. An owner that
@@ -1106,7 +1118,14 @@ async def _agent_record_from_rdata(
             cap_uri=cap_uri,
         )
 
-    if effective_descriptor_url:
+    if effective_descriptor_url and not descriptor_fetch_enabled():
+        # The caller turned descriptor fetching off (fetch_descriptors=False):
+        # no connection to the descriptor host; TXT fallback below still runs.
+        capability_source = "descriptor_not_fetched"
+        logger.debug(
+            "Descriptor fetch disabled", fqdn=fqdn, descriptor_url=effective_descriptor_url
+        )
+    elif effective_descriptor_url:
         # Per-agent total-time budget on descriptor fetch.
         # fetch_cap_document already times out individual HTTP
         # operations, but a chain of redirects + DNS + TLS can
@@ -2449,8 +2468,12 @@ async def _fetch_agent_json_auth(host: str, timeout: float = 5.0) -> dict | None
 
 
 @scoped_nameservers
+@scoped_descriptor_fetching
 async def discover_at_fqdn(
-    fqdn: str, *, nameservers: str | Sequence[str] | None = None
+    fqdn: str,
+    *,
+    nameservers: str | Sequence[str] | None = None,
+    fetch_descriptors: bool = True,
 ) -> AgentRecord | None:
     """
     Discover agent at a specific FQDN.
@@ -2466,6 +2489,7 @@ async def discover_at_fqdn(
             - ``"chat._agents.example.com"`` (draft-02 walkable)
             - ``"_chat._a2a._agents.example.com"`` (legacy -01)
         nameservers: Resolver override, as for :func:`discover`.
+        fetch_descriptors: As for :func:`discover`.
 
     Returns:
         AgentRecord if found, None otherwise.
