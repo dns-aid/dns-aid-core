@@ -267,8 +267,11 @@ uv run pytest tests/integration/test_infoblox.py -v
 ## Code Review
 
 Every change reaches `main` through a pull request approved by someone other
-than the author — branch protection enforces this for everyone, including
-maintainers and admins. There is no self-merge path.
+than the author. Branch protection enforces this for everyone, including
+maintainers and admins, and the ruleset has no standing bypass actors. The
+one exception is a time-sensitive merge: an admin can add a temporary bypass
+and remove it straight after, and each bypassed merge is recorded in the
+repository audit log (see [MAINTAINERS.md](MAINTAINERS.md)).
 
 Reviewers check, at minimum:
 
