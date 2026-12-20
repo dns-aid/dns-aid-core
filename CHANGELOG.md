@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-19
+
 ### Added
 
 - **`SDKConfig.verify_freshness_seconds`** (env `DNS_AID_VERIFY_FRESHNESS_SECONDS`,
@@ -171,8 +173,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now read from the SVCB rdata (`bap`/`key65402`, then `alpn`), keeping
   `data.params` as the mock fallback (#227).
 
-### Fixed
-
 - **`AgentClient.invoke()` now resolves the MCP endpoint path for
   DNS-discovered agents.** SVCB records carry a host and port but no path, so
   an agent for which discovery found no path was called at the bare host and
@@ -194,9 +194,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default filename. On agent records an invalid `well-known` no longer drops
   the whole agent; the record is kept and only its descriptor fetch skipped.
 
-
-### Fixed
-
 - **SVCB records with unsupported `mandatory` keys are now skipped**
   (RFC 9460 §8), so a publisher can fail closed, e.g. by making `cap-sha256`
   mandatory. Only that record is skipped; others in the RRset are still used.
@@ -213,8 +210,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guessed as MCP. Protocol evidence and endpoint come from the same selected
   SVCB/HTTPS record, without a second DNS probe. A strict DNS mismatch cannot
   turn into a matching HTTP-only fallback. Metadata provenance is unchanged.
-
-### Fixed
 
 - **`send_a2a_message(endpoint=..., credentials=...)` now applies the
   credentials.** With only an endpoint no discovery runs, so the call's record
@@ -2938,7 +2933,8 @@ Explicit version floors added to our `pyproject.toml` because upstream parents (
 - [RFC 9460 - SVCB and HTTPS Resource Records](https://www.rfc-editor.org/rfc/rfc9460.html)
 - [RFC 4033-4035 - DNSSEC](https://www.rfc-editor.org/rfc/rfc4033.html)
 
-[Unreleased]: https://github.com/dns-aid/dns-aid-core/compare/v0.28.1...HEAD
+[Unreleased]: https://github.com/dns-aid/dns-aid-core/compare/v0.29.0...HEAD
+[0.29.0]: https://github.com/dns-aid/dns-aid-core/compare/v0.28.1...v0.29.0
 [0.28.1]: https://github.com/dns-aid/dns-aid-core/compare/v0.28.0...v0.28.1
 [0.28.0]: https://github.com/dns-aid/dns-aid-core/compare/v0.27.0...v0.28.0
 [0.24.4]: https://github.com/dns-aid/dns-aid-core/compare/v0.24.3...v0.24.4
