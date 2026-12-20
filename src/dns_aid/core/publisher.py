@@ -26,6 +26,8 @@ from dns_aid.core.sig_validity import (
     MIN_SIG_VALIDITY_SECONDS,
 )
 from dns_aid.utils.validation import (
+    CAPABILITY_PATTERN,
+    ValidationError,
     _underscore_bypass_env_enabled,
     validate_agent_name,
     validate_no_underscore_in_target,
@@ -222,6 +224,20 @@ async def publish(
     # allow_underscore_target flag downgrades to a warning for
     # internal-only deployments.
     validate_no_underscore_in_target(endpoint, allow_underscore=allow_underscore_target)
+
+    # The AgentRecord drops capabilities that are not identifiers (that is the
+    # discovery-side guard). For an operator that would mean a silent loss
+    # with success=True, so refuse them here instead. Case is kept as given.
+    for cap in capabilities or []:
+        if isinstance(cap, str) and not cap.strip():
+            continue  # empty entries were always skipped, keep that
+        if not isinstance(cap, str) or not CAPABILITY_PATTERN.fullmatch(cap.strip()):
+            raise ValidationError(
+                "capabilities",
+                f"Invalid capability {cap!r}: must be letters, digits, hyphens or "
+                "underscores, 1-64 characters",
+                str(cap),
+            )
 
     # Capture whether the bypass actually fired so we can surface it
     # on PublishResult.warnings (caller-visible, log-aggregator

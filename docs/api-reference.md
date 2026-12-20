@@ -130,7 +130,7 @@ async def publish(
 | `protocol` | `str \| Protocol` | Yes | - | Communication protocol: "mcp" or "a2a" |
 | `endpoint` | `str` | Yes | - | Hostname where agent is reachable |
 | `port` | `int` | No | 443 | Port number (1-65535) |
-| `capabilities` | `list[str]` | No | `[]` | List of agent capabilities |
+| `capabilities` | `list[str]` | No | `[]` | List of agent capabilities. Each must be letters, digits, `-` or `_`, 1-64 characters; an invalid entry raises `ValidationError` (empty entries are skipped). Case is kept as given. |
 | `version` | `str` | No | "1.0.0" | Agent version (semver format) |
 | `description` | `str` | No | `None` | Human-readable description |
 | `ttl` | `int` | No | 3600 | DNS record TTL in seconds (60-86400) |
