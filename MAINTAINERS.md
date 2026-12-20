@@ -61,7 +61,7 @@ For full transparency:
 
 - **PyPI publishing** — the `dns-aid` package on [PyPI](https://pypi.org/project/dns-aid/) is published exclusively via [PyPI Trusted Publisher OIDC](https://docs.pypi.org/trusted-publishers/) tied to this repository's `.github/workflows/release.yml`. No long-lived API tokens exist. Only commits that land on a `v*` tag in this repo can publish to PyPI.
 - **Release artifacts** — every wheel and sdist is signed with [Sigstore](https://www.sigstore.dev/) cosign keyless OIDC during the release workflow. SBOM (`sbom.json`) is generated via `cyclonedx-py` and signed alongside the artifacts.
-- **GitHub branch protection** — `main` requires 1 approving review and successful status checks. With two maintainers in place, PRs are expected to be reviewed by the non-author maintainer. The branch ruleset has no standing bypass actors. For a time-sensitive merge an admin can add a temporary bypass and remove it straight after; each bypassed merge is recorded in the repository audit log.
+- **GitHub branch protection** — `main` requires 1 approving review and successful status checks, and PRs merge through a merge queue that reruns the required checks on the latest `main` (see [CONTRIBUTING.md](CONTRIBUTING.md#merging)). With two maintainers in place, PRs are expected to be reviewed by the non-author maintainer. The branch ruleset has no standing bypass actors. For a time-sensitive merge an admin can add a temporary bypass and remove it straight after; each bypassed merge is recorded in the repository audit log.
 
 ## Contact
 

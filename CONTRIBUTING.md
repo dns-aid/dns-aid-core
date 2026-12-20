@@ -207,6 +207,8 @@ Every PR must pass **9 required checks** before merging:
 Additional non-blocking checks: CodeQL (code scanning), OpenSSF Scorecard, SBOM generation.
 
 **Branch protection also requires 1 approving review** and dismisses stale reviews on new pushes.
+PRs merge through a merge queue, which runs the required checks again on top of the latest
+`main` (see [Merging](#merging)).
 
 ## Code Standards
 
@@ -265,8 +267,11 @@ uv run pytest tests/integration/test_infoblox.py -v
 ## Code Review
 
 Every change reaches `main` through a pull request approved by someone other
-than the author — branch protection enforces this for everyone, including
-maintainers and admins. There is no self-merge path.
+than the author. Branch protection enforces this for everyone, including
+maintainers and admins, and the ruleset has no standing bypass actors. The
+one exception is a time-sensitive merge: an admin can add a temporary bypass
+and remove it straight after, and each bypassed merge is recorded in the
+repository audit log (see [MAINTAINERS.md](MAINTAINERS.md)).
 
 Reviewers check, at minimum:
 
@@ -286,6 +291,28 @@ Any maintainer may approve; approvals are dismissed when new commits are
 pushed, so the approval always covers what actually merges. Review comments
 are expected to be specific and actionable — point at the line, say why, and
 suggest a direction.
+
+## Merging
+
+`main` uses a [merge queue](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue).
+Once a PR is approved and its checks pass, a maintainer adds it to the queue
+with **Merge when ready**, or with `gh pr merge <number> --squash`.
+
+- **You don't need to update your branch.** The queue builds each PR on top of
+  the latest `main`, plus any PRs ahead of it in the queue, and runs the
+  required checks on that combined commit. It squash-merges the PR when they
+  pass.
+- **Nothing is pushed to your branch,** so approvals stay valid.
+- **Fork PRs queue the same way** as branches in this repository.
+- **If the checks fail in the queue,** the PR leaves the queue and stays open.
+  Fix it on your branch as usual; the new push needs a fresh approval, then
+  the PR can be queued again.
+- **Rebase or merge `main` yourself only for a real conflict** that GitHub
+  shows on the PR.
+
+The queue is configured in the `main-protection` ruleset. Each queue run
+reports the same required checks as a PR; DCO is verified on the PR's own
+commits.
 
 ## Release Process
 
