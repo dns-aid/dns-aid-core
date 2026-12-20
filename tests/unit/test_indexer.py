@@ -1089,3 +1089,36 @@ class TestIndexTxtCharacterStringLimit:
             zone="example.com", name=INDEX_RECORD_NAME, values=[presentation], ttl=3600
         )
         assert set(await read_index("example.com", mock_backend)) == set(original)
+
+    @pytest.mark.parametrize("position", ["first", "last"])
+    async def test_backend_read_ignores_foreign_txt_at_owner(
+        self, mock_backend: MockBackend, position: str
+    ):
+        # Other publishers' TXT RRs share _index._agents (txt_rr_is_replaced
+        # keeps them). Each value must be parsed on its own: joining across
+        # values hides the index (foreign first) or corrupts the last entry
+        # (foreign last).
+        original = self._entries(30)
+        chunks = format_index_txt_values(original)
+        foreign = "v=verify123"
+        values = [foreign, *chunks] if position == "first" else [*chunks, foreign]
+        await mock_backend.create_txt_record(
+            zone="example.com", name=INDEX_RECORD_NAME, values=values, ttl=3600
+        )
+        assert set(await read_index("example.com", mock_backend)) == set(original)
+
+    @pytest.mark.parametrize("position", ["first", "last"])
+    async def test_update_keeps_existing_with_foreign_txt(
+        self, mock_backend: MockBackend, position: str
+    ):
+        original = self._entries(30)
+        chunks = format_index_txt_values(original)
+        foreign = '"v=verify123"'
+        values = [foreign, *chunks] if position == "first" else [*chunks, foreign]
+        await mock_backend.create_txt_record(
+            zone="example.com", name=INDEX_RECORD_NAME, values=values, ttl=3600
+        )
+        new = IndexEntry(name="zz-new", protocol="a2a")
+        result = await update_index("example.com", mock_backend, add=[new])
+        assert result.success
+        assert set(await read_index("example.com", mock_backend)) == {*original, new}

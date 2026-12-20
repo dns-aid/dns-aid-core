@@ -122,7 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discovery. The index is now written as self-contained `agents=...` chunks of
   at most 255 octets, split between entries (`format_index_txt_values()`);
   readers join the character-strings of each RR and merge the entries of
-  every index RR at the owner.
+  every index RR at the owner. Each RR is parsed on its own, so another
+  publisher's TXT at `_index._agents` (e.g. `"v=verify123"`) neither hides
+  the index nor corrupts its last entry. Clients older than this release
+  read only the first chunk of a multi-chunk index; before, the write
+  failed or was cut at 255 octets.
 - **`dns-aid discover --require-dnssec` reports a refusal as an error, not a
   traceback.** When the DNSSEC requirement refused one or more agents, the CLI
   let `DNSSECError` propagate, printing a full Python traceback and, with

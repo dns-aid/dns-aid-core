@@ -233,14 +233,14 @@ async def read_index(
             name_pattern=INDEX_RECORD_NAME,
             record_type="TXT",
         ):
-            # Each value is either a raw string or a presentation-form RR
-            # ('"agents=a:mcp" "agents=b:mcp"'); expand both into
-            # character-strings, join, and merge every index RR found.
-            strings: list[str] = []
+            # Each value is one TXT RR, either a raw string or a
+            # presentation-form RR ('"agents=a:mcp" "agents=b:mcp"').
+            # Parse each value on its own and merge the results: other
+            # publishers' TXT RRs may share the owner, and joining across
+            # values would corrupt or hide the index.
             for value in record.get("values", []):
-                strings.extend(_value_strings(value))
-            for entry in parse_index_txt_strings(strings):
-                merged.setdefault(entry, None)
+                for entry in parse_index_txt_strings(_value_strings(value)):
+                    merged.setdefault(entry, None)
         if merged:
             entries = list(merged)
             logger.debug("Index parsed", domain=domain, entry_count=len(entries))
