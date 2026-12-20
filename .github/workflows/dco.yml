@@ -3,6 +3,10 @@ name: DCO
 on:
   pull_request:
     branches: [main]
+  # The job must still report under merge_group: a required check that
+  # never runs blocks the queue.
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -14,11 +18,20 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Sign-off is enforced on the PR's own commits (pull_request). Commits
+      # in a merge group are created by GitHub (squash merges of already
+      # checked PRs), so there is nothing new to check; report success.
+      - name: Merge queue no-op
+        if: github.event_name == 'merge_group'
+        run: echo "DCO already verified on the pull request; merge group commits are created by GitHub."
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
 
       - name: Check DCO sign-off
+        if: github.event_name == 'pull_request'
         uses: KineticCafe/actions-dco@e4595310c8e9871bea33cdf1c9ef9b2cdb9cb3d6  # v4.0.1
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
