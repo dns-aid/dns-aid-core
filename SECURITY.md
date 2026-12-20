@@ -22,10 +22,7 @@ We take the security of DNS-AID seriously. If you believe you have found a secur
 
 **Please do NOT report security vulnerabilities through public GitHub issues.**
 
-Instead, please report security vulnerabilities using one of these methods:
-
-1. **GitHub Private Reporting**: Go to the [Security tab](../../security) of this repository, click "Report a vulnerability", and provide a detailed description
-2. **Email**: Send details to [iracic82@gmail.com](mailto:iracic82@gmail.com) (interim; will migrate to LF mailing list when provisioned)
+Instead, report it privately through GitHub: go to the [Security tab](../../security) of this repository, click "Report a vulnerability", and provide a detailed description. Reports go to the current maintainers. A project security mailing list will be added when the LF provisions one.
 
 ### What to Include
 
