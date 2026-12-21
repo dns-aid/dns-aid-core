@@ -208,6 +208,8 @@ that round-trip the same inputs through every surface.
 2. For each agent: Query SVCB {name}.{domain} (draft-02 flat primary owner)
    → extract endpoint, port, ALPN + DNS-AID custom params (cap, bap,
    policy, realm, well-known)
+   On SVCB NoAnswer → try HTTPS RR (RFC 9460 type 65)
+   On HTTPS miss → try TXT v=1 fallback at the same owner name (see below)
 3. For each agent: If cap URI present → fetch capability document (primary).
    Otherwise, if well-known is set, construct
    https://<svcb-target>/.well-known/<well-known-value> and fetch
@@ -223,6 +225,60 @@ publishers MAY additionally publish a walkable AliasMode record at
 Consumers MUST try the flat form first. Older publishers using the
 legacy `-01` form `_{name}._{protocol}._agents.{domain}` are
 resolvable when consumers set `DNS_AID_LEGACY_01_FALLBACK=1`.
+
+#### SVCB → HTTPS → TXT fallback ladder
+
+For DNS deployments that don't expose SVCB records (older managed-DNS
+appliances, smaller hosted providers, self-hosted DNS that hasn't adopted
+SVCB yet), the discoverer falls back to a TXT-encoded representation of the
+same agent endpoint information. The TXT body mirrors the SVCB SvcParam
+names as `key=value` pairs and is distinguished from the existing
+capabilities/metadata TXT by a leading `v=1` discriminator:
+
+```
+chat.example.com. 3600 IN TXT (
+    "v=1 target=mcp.example.com port=443 alpn=mcp "
+    "cap=https://example.com/cap/chat-v1.json cap-sha256=..."
+)
+```
+
+Resolution order inside `_query_single_agent`. Every SVCB owner is tried
+before any TXT:
+
+1. SVCB, then HTTPS RR (type 65, same SVCB family), at the flat FQDN
+   `{name}.{domain}`
+2. Only when legacy fallback is active (`allow_legacy=True` or
+   `DNS_AID_LEGACY_01_FALLBACK=1`): SVCB, then HTTPS RR, at the legacy `-01`
+   owner name, with `legacy_resolved=True` on the result
+3. **TXT `v=1` fallback**, only when `DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1` is
+   set: at the flat FQDN, then (legacy fallback active) at the legacy name.
+   Produces a complete `AgentRecord` with `endpoint_source="dns_txt_fallback"`
+   and coexists with metadata TXT (`capabilities=...`) on the same owner name
+
+TXT never overrides SVCB, at either name: someone who can only write TXT at
+the flat name cannot shadow an agent whose real SVCB lives at the legacy
+name. The TXT tier also honours `strict_protocol`, and more than one `v=1`
+RR at an owner is refused rather than resolved by RRset order.
+
+Both sides are opt-in through `DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1`. Discovery
+does not read TXT fallback without it: in shared or multi-tenant zones more
+parties can write TXT than SVCB (many control panels and delegations allow
+TXT and nothing else), so reading it by default would let anyone with TXT
+access at an agent name inject an agent. A TXT record never overrides an
+SVCB record; it is only consulted when SVCB and HTTPS return NoAnswer or
+NXDOMAIN. SERVFAIL and timeouts do not fall through to TXT.
+
+The main residual risk: `require_dnssec=True` stops forged answers, but not a
+legitimate TXT writer. In a DNSSEC-signed shared zone, anyone allowed to write
+TXT at an agent name can still publish a valid, signed `v=1` record. Only
+enable TXT fallback for zones where everyone who can write TXT is trusted.
+
+On the publisher side, a backend declaring `supports_svcb=False`
+combined with `DNS_AID_EXPERIMENTAL_TXT_FALLBACK=1` writes the fallback
+TXT instead of SVCB. Backends that do support SVCB (every bundled
+backend today) are unaffected. Full grammar in
+[`docs/rfc/wire-format.abnf`](rfc/wire-format.abnf) under
+`dns-aid-txt-fallback`.
 
 ### Resolver Selection
 

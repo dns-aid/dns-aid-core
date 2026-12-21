@@ -27,7 +27,7 @@ import dns.tsigkeyring
 import dns.update
 import structlog
 
-from dns_aid.backends._ownership import svcb_text_is_replaced, txt_rr_is_replaced
+from dns_aid.backends._ownership import svcb_text_is_replaced, txt_presentation, txt_rr_is_replaced
 from dns_aid.backends.base import DNSBackend
 
 logger = structlog.get_logger(__name__)
@@ -322,7 +322,7 @@ class DDNSBackend(DNSBackend):
         # Add each TXT value
         for value in values:
             # TXT records need to be quoted
-            update.add(name, ttl, dns.rdatatype.TXT, f'"{value}"')
+            update.add(name, ttl, dns.rdatatype.TXT, txt_presentation(value))
 
         # Send update
         try:

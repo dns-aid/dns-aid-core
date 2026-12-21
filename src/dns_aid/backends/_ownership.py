@@ -77,9 +77,63 @@ def txt_rr_is_replaced(existing_strings: Sequence[str], new_values: Iterable[str
     if not existing_strings:
         return False
     key = txt_key(existing_strings[0])
+    if key == "v":
+        # The TXT-fallback body starts with ``v=1``, but so do SPF (``v=spf1``),
+        # DKIM (``v=DKIM1``), DMARC, BIMI and MTA-STS. Matching on the key
+        # alone deleted a zone's SPF on the first fallback publish. An RR
+        # under ``v`` is DNS-AID's only when it parses as a v=1 fallback record.
+        return _is_txt_fallback_rr(existing_strings)
     if key in DNS_AID_TXT_KEYS or key.startswith(DNS_AID_TXT_PREFIX):
         return True
     return key in {txt_key(v) for v in new_values}
+
+
+def _is_txt_fallback_rr(strings: Sequence[str]) -> bool:
+    from dns_aid.core._txt_fallback import parse_txt_fallback
+
+    return parse_txt_fallback([s.encode("utf-8") for s in strings]) is not None
+
+
+# RFC 1035 §3.3: a <character-string> is at most 255 octets.
+_MAX_CHARACTER_STRING = 255
+
+
+def txt_character_strings(value: str) -> list[str]:
+    """Split one logical TXT value into <character-string>s of <= 255 octets.
+
+    Splits on UTF-8 octet length without cutting a multi-byte character.
+    Readers that concatenate the strings with no separator (the TXT-fallback
+    parser, SPF) get the value back unchanged. A value that fits is returned
+    as a single string, so short values encode exactly as before.
+    """
+    if len(value.encode("utf-8")) <= _MAX_CHARACTER_STRING:
+        return [value]
+    chunks: list[str] = []
+    current = ""
+    size = 0
+    for char in value:
+        n = len(char.encode("utf-8"))
+        if size + n > _MAX_CHARACTER_STRING:
+            chunks.append(current)
+            current, size = "", 0
+        current += char
+        size += n
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def txt_presentation(value: str) -> str:
+    """One logical TXT value as RR presentation text: ``"a" "b"``.
+
+    Each <character-string> is quoted with ``\\`` and ``"`` escaped (RFC 1035
+    §5.1), so a value with quotes or spaces stays one string and a value over
+    255 octets becomes several strings of one RR instead of being refused.
+    """
+    return " ".join(
+        '"' + chunk.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        for chunk in txt_character_strings(value)
+    )
 
 
 def txt_strings(presentation: str) -> list[str]:

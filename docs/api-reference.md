@@ -259,6 +259,46 @@ nested catalogs recurse (depth ≤ 3); registry entries and non-agent artifacts 
 entry's `trustManifest` is preserved on `AgentRecord.trust_manifest` (pass-through — dns-aid does
 not verify signatures, attestation digests, or identity↔publisher alignment).
 
+#### TXT fallback (experimental)
+
+For zones whose authoritative DNS server does not expose SVCB, per-agent
+resolution can fall back to a `v=1` TXT record at the same FQDN. It is off
+by default on both sides and turned on with one environment variable:
+
+| Variable | Default | Effect |
+|----------|---------|--------|
+| `DNS_AID_EXPERIMENTAL_TXT_FALLBACK` | unset (off) | `1` turns on TXT publish for backends with `supports_svcb=False`, and TXT reads during discovery |
+
+**Publish.** With the flag set, `publish()` on a backend with
+`supports_svcb=False` writes a `v=1 target=... port=...` TXT body built from
+the same `AgentRecord` (default port 443 is omitted), plus the usual metadata
+TXT values (`capabilities=`, `version=` and so on). Other `v=` TXT records at
+the owner, such as SPF or DKIM, are left alone, and an existing `v=1` record
+is replaced. Without the flag, the backend takes the normal SVCB path, as
+before. Backends that can write SVCB never write the TXT form.
+
+**Discover.** TXT is read only after the flat owner and the legacy -01
+owner both return NoAnswer or NXDOMAIN. A SERVFAIL or timeout stops
+discovery instead, so a TXT record can never override or downgrade an SVCB
+one. The record is refused (the agent is skipped) when:
+
+- more than one `v=1` record sits at the owner
+- any key appears twice, for example `target=a ... target=b`
+- the joined body is over 4096 bytes
+- `port=` or an IP hint is malformed, or `target=` is missing
+
+`require_dnssec` applies to the TXT answer, and the descriptor tiers
+(`cap`, `cap-sha256`, well-known, agent card) are shared with the SVCB path,
+including capability sanitizing. The returned `AgentRecord` carries
+`endpoint_source="dns_txt_fallback"`.
+
+In shared zones more parties can usually write TXT than SVCB, and
+`require_dnssec` does not stop a legitimate TXT writer, so keep the flag off
+unless the zone really can't serve SVCB. See
+[architecture.md](architecture.md#svcb--https--txt-fallback-ladder) for
+the resolution ladder and [`docs/rfc/wire-format.abnf`](rfc/wire-format.abnf)
+for the wire grammar.
+
 #### Returns
 
 `DiscoveryResult` - Contains list of discovered agents and query metadata.
@@ -680,7 +720,7 @@ agent = AgentRecord(
 | `policy_uri` | `str` | No | `None` | URI to agent policy document |
 | `realm` | `str` | No | `None` | Multi-tenant scope identifier |
 | `capability_source` | `str` | No | `None` | Where capabilities came from: `cap_uri`, `well_known`, `agent_card`, `http_index`, `ard_catalog`, `txt_fallback`, `none` |
-| `endpoint_source` | `str` | No | `None` | Where endpoint came from: `dns_svcb`, `dns_svcb_enriched`, `http_index`, `http_index_fallback`, `ard_card` (real endpoint from a fetched ARD agent/server card), `ard_inline`, `direct`, `directory` |
+| `endpoint_source` | `str` | No | `None` | Where endpoint came from: `dns_svcb`, `dns_svcb_enriched`, `dns_txt_fallback` (TXT-encoded fallback for SVCB-less zones), `http_index`, `http_index_fallback`, `ard_card` (real endpoint from a fetched ARD agent/server card), `ard_inline`, `direct`, `directory` |
 | `trust_manifest` | `TrustManifest` | No | `None` | Publisher trust claims from an ARD ai-catalog entry (identity, attestations, provenance, signature) — pass-through, not verified |
 | `catalog_trust` | `str \| None` | No | `None` | ARD-sourced records only — how the catalog was trusted: `tls_domain` (on-domain), `dnssec` (DNSSEC-validated off-domain pointer), or `jws` (JWS-signed off-domain). `None` for pure-DNS records. |
 | `dnssec_validated` | `bool` | No | `False` | `True` when this agent's DNS response carried the resolver **AD flag**. Set for DNS-plane agents when `require_dnssec` / `min_dnssec` / `verify_dane` is used; ARD / HTTP-catalog agents are exempt and stay `False`. AD-flag based — not independent DNSKEY→DS→RRSIG chain validation. |
