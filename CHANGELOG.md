@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`@dns-aid/core` TypeScript library (`typescript/`).** Discovery and `sig`
+  verification for Node 20.19+, Bun and Deno, with the same `AgentRecord` field names as
+  the Python package: native RFC 9460 SVCB codec, Do53 and DoH transports, the AD flag as
+  `dnssec_validated`, the `cap`/`well-known` descriptor tier with the `cap-sha256` pin,
+  agent-card enrichment, and JWS checked against Python-signed fixtures. Descriptor
+  fetches refuse redirects, private addresses (IPv6 literals included, with mapped,
+  NAT64 and 6to4 forms unwrapped) and non-host TargetNames; the Node entry pins the
+  connection to the address it checked. Released separately as `ts-vX.Y.Z` tags through
+  `typescript-release.yml`, with npm provenance.
 - **`SDKConfig.verify_freshness_seconds`** (env `DNS_AID_VERIFY_FRESHNESS_SECONDS`,
   default 0 = off). `invoke()` re-resolves an agent discovered longer ago than
   this and refuses the call (`error_type="stale_record"`) if its target, port

@@ -1,0 +1,64 @@
+name: TypeScript Release
+
+# Publishes @dns-aid/core to npm with provenance. Tagged separately from the
+# Python package: push a tag `ts-v<version>` matching typescript/package.json.
+# (The Python release workflow triggers on `v*`, which `ts-v*` doesn't match.)
+
+on:
+  push:
+    tags:
+      - "ts-v*"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: typescript
+
+jobs:
+  publish:
+    name: Publish @dns-aid/core
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write  # npm provenance (Sigstore) and trusted publishing
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+          cache-dependency-path: typescript/package-lock.json
+
+      - name: Check the tag matches package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "ts-v$version" ]; then
+            echo "::error::tag $TAG does not match package.json version $version"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, test, build
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Publish with provenance
+        # Trusted publishing (OIDC) when configured on npmjs.com; NPM_TOKEN
+        # otherwise. Either way the provenance attestation is signed through
+        # the id-token permission above.
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --provenance --access public
