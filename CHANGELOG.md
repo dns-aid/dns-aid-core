@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Client conformance vectors for the trust rules in #364.** Portable JSON vectors under
+  `tests/fixtures/client_conformance/` cover DNS failure versus absence, TargetName
+  substitution, unknown protocols, companion TXT without SVCB, wildcards and malformed
+  `well-known` values. `tests/unit/conformance/` runs them against `discover()` and
+  `AgentClient.invoke()` over loopback DNS and TLS. Vectors the client does not pass yet
+  are strict xfails, each tied to its open issue and to the exact behaviour recorded for
+  it. The `dev` extra gains `jsonschema` and what
+  dnspython needs for DNS over HTTPS. No runtime code changes.
 - **`SDKConfig.verify_freshness_seconds`** (env `DNS_AID_VERIFY_FRESHNESS_SECONDS`,
   default 0 = off). `invoke()` re-resolves an agent discovered longer ago than
   this and refuses the call (`error_type="stale_record"`) if its target, port

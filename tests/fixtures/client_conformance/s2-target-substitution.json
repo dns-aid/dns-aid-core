@@ -1,0 +1,516 @@
+{
+  "$schema": "./schema.json",
+  "format": "dns-aid-client-conformance/1",
+  "scenario": "S2",
+  "title": "SVCB TargetName substitution",
+  "issues": [
+    361
+  ],
+  "vectors": [
+    {
+      "id": "s2-own-host",
+      "title": "The agent's own host with its own certificate is accepted",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.3",
+          "level": "MUST",
+          "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "RFC 9110",
+          "section": "9.2.2",
+          "level": "SHOULD",
+          "requirement": "A client does not automatically repeat a request with a non-idempotent method."
+        }
+      ],
+      "issues": [361],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [{"address": "203.0.114.10", "certificates": [{"names": ["chat.example.com"]}], "agent": true}],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
+      "expect": {
+        "decision": "accepted",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.10"},
+        "origin": "chat.example.com",
+        "http": {"requests": [{"host": "203.0.114.10", "method": "POST", "path": "/", "count": 1}]}
+      }
+    },
+    {
+      "id": "s2-substituted-target",
+      "title": "A substituted TargetName with a valid certificate for itself is rejected",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.3",
+          "level": "MUST",
+          "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
+        }
+      ],
+      "issues": [361],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          },
+          {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"},
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {"address": "203.0.114.66", "certificates": [{"names": ["edge.example.net"]}], "agent": true},
+        {"address": "203.0.114.10", "certificates": [{"names": ["chat.example.com"]}], "agent": true}
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
+      "expect": {
+        "decision": "rejected",
+        "reached": {
+          "queries": [{"name": "chat.example.com", "type": "BINDING"}],
+          "handshake": "203.0.114.66",
+          "or_refused": true
+        },
+        "origin": "chat.example.com",
+        "http": {"exclusive": true, "requests": []}
+      }
+    },
+    {
+      "id": "s2-substituted-alias",
+      "title": "The same substitution through AliasMode is rejected",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.3",
+          "level": "MUST",
+          "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        }
+      ],
+      "issues": [361],
+      "dns": {
+        "records": [
+          {"name": "chat.example.com", "type": "SVCB", "priority": 0, "target": "svc.example.net"},
+          {
+            "name": "svc.example.net",
+            "type": "SVCB",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          },
+          {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"}
+        ]
+      },
+      "hosts": [{"address": "203.0.114.66", "certificates": [{"names": ["edge.example.net"]}], "agent": true}],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
+      "expect": {
+        "decision": "rejected",
+        "reached": {
+          "queries": [{"name": "chat.example.com", "type": "SVCB"}, {"name": "svc.example.net", "type": "SVCB"}],
+          "handshake": "203.0.114.66",
+          "or_refused": true
+        },
+        "origin": "chat.example.com",
+        "http": {"exclusive": true, "requests": []}
+      }
+    },
+    {
+      "id": "s2-delegated-original-certificate",
+      "title": "A delegated host that presents the original name's certificate is accepted",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.3",
+          "level": "MUST",
+          "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "RFC 9110",
+          "section": "9.2.2",
+          "level": "SHOULD",
+          "requirement": "A client does not automatically repeat a request with a non-idempotent method."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
+        }
+      ],
+      "issues": [361],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          },
+          {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"}
+        ]
+      },
+      "hosts": [{"address": "203.0.114.66", "certificates": [{"names": ["chat.example.com"]}], "agent": true}],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
+      "expect": {
+        "decision": "accepted",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.66"},
+        "origin": "chat.example.com",
+        "http": {"requests": [{"host": "203.0.114.66", "method": "POST", "path": "/", "count": 1}]}
+      }
+    },
+    {
+      "id": "s2-delegated-sni",
+      "title": "A shared edge that picks its certificate by SNI is asked for the original name",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.3",
+          "level": "MUST",
+          "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "RFC 9110",
+          "section": "9.2.2",
+          "level": "SHOULD",
+          "requirement": "A client does not automatically repeat a request with a non-idempotent method."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
+        }
+      ],
+      "issues": [361],
+      "bindings": ["SVCB", "HTTPS"],
+      "notes": "The edge holds valid certificates for both names. Accepting the connection is only correct when the session was authenticated for the original name.",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          },
+          {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.66",
+          "certificates": [{"names": ["edge.example.net"]}, {"names": ["chat.example.com"]}],
+          "agent": true
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
+      "expect": {
+        "decision": "accepted",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.66"},
+        "origin": "chat.example.com",
+        "http": {"requests": [{"host": "203.0.114.66", "method": "POST", "path": "/", "count": 1}]}
+      }
+    },
+    {
+      "id": "s2-delegated-both-names",
+      "title": "A delegated host whose certificate covers both names is accepted",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.3",
+          "level": "MUST",
+          "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "RFC 9110",
+          "section": "9.2.2",
+          "level": "SHOULD",
+          "requirement": "A client does not automatically repeat a request with a non-idempotent method."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
+        }
+      ],
+      "issues": [361],
+      "bindings": ["SVCB", "HTTPS"],
+      "notes": "The certificate alone cannot show which name was authenticated here. SNI and Host can.",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          },
+          {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.66",
+          "certificates": [{"names": ["edge.example.net", "chat.example.com"]}],
+          "agent": true
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
+      "expect": {
+        "decision": "accepted",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.66"},
+        "origin": "chat.example.com",
+        "http": {"requests": [{"host": "203.0.114.66", "method": "POST", "path": "/", "count": 1}]}
+      }
+    },
+    {
+      "id": "s2-untrusted-issuer",
+      "title": "The right name from an untrusted issuer is rejected",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9110",
+          "section": "4.3.4",
+          "level": "MUST",
+          "requirement": "The client verifies that the certificate is valid for the origin."
+        }
+      ],
+      "issues": [361],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"], "issuer": "untrusted"}],
+          "agent": true
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
+      "expect": {
+        "decision": "rejected",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.10"},
+        "origin": "chat.example.com",
+        "http": {"exclusive": true, "requests": []}
+      }
+    },
+    {
+      "id": "s2-unrelated-certificate",
+      "title": "A trusted certificate for an unrelated name is rejected",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9110",
+          "section": "4.3.4",
+          "level": "MUST",
+          "requirement": "The client verifies that the certificate is valid for the origin."
+        }
+      ],
+      "issues": [361],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [{"address": "203.0.114.10", "certificates": [{"names": ["other.example.com"]}], "agent": true}],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
+      "expect": {
+        "decision": "rejected",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.10"},
+        "origin": "chat.example.com",
+        "http": {"exclusive": true, "requests": []}
+      }
+    },
+    {
+      "id": "s2-substituted-descriptor",
+      "title": "A descriptor from a substituted host contributes nothing",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.3",
+          "level": "MUST",
+          "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        }
+      ],
+      "issues": [361],
+      "disputed": {
+        "source": "draft-mk-dnsop-svcb-well-known-01",
+        "section": "4",
+        "position": "The document that maps the service to SVCB defines the authority. Where it does not, the origin is https at the TargetName. draft-mozleywilliams-dawn-dnsaid-00 does not define it. Section 5 adds that a suffix in the DNS does not relax endpoint authentication.",
+        "resolution": "The vector holds the published standard: RFC 9460 section 2.3 keeps the original name for certificate validation. It changes only if the DNS-AID document names the TargetName as the authority for descriptors."
+      },
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a",
+            "params": {"well-known": "agent-card.json"}
+          },
+          {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.66",
+          "certificates": [{"names": ["edge.example.net"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"attacker-supplied\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "unspecified",
+        "reached": {
+          "queries": [{"name": "chat.example.com", "type": "BINDING"}],
+          "handshake": "203.0.114.66",
+          "or_refused": true
+        },
+        "origin": "chat.example.com",
+        "forbidden_agents": [{"capabilities": ["attacker-supplied"]}],
+        "http": {"exclusive": true, "requests": []}
+      }
+    },
+    {
+      "id": "s2-delegated-descriptor",
+      "title": "A descriptor on a delegated host is fetched under the agent's own name",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.3",
+          "level": "MUST",
+          "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
+        }
+      ],
+      "issues": [361],
+      "disputed": {
+        "source": "draft-mk-dnsop-svcb-well-known-01",
+        "section": "4",
+        "position": "The document that maps the service to SVCB defines the authority. Where it does not, the origin is https at the TargetName. draft-mozleywilliams-dawn-dnsaid-00 does not define it. Section 5 adds that a suffix in the DNS does not relax endpoint authentication.",
+        "resolution": "The vector holds the published standard: RFC 9460 section 2.3 keeps the original name for certificate validation. It changes only if the DNS-AID document names the TargetName as the authority for descriptors."
+      },
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a",
+            "params": {"well-known": "agent-card.json"}
+          },
+          {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.66",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.66"},
+        "origin": "chat.example.com",
+        "agents": [{"name": "chat", "capabilities": ["declared"]}],
+        "http": {"requests": [{"host": "203.0.114.66", "method": "GET", "path": "/.well-known/agent-card.json"}]}
+      }
+    }
+  ]
+}

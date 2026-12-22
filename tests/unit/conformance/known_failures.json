@@ -1,0 +1,944 @@
+{
+  "s1-failure-legacy-name": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-index-partial-failure": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": [
+      "_index._agents.example.com TXT",
+      "billing.example.com SVCB",
+      "chat.example.com SVCB",
+      "chat.example.com TXT"
+    ],
+    "lookups": ["chat.example.com"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-index-servfail": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": [
+      "_index._agents.example.com TXT",
+      "agent.example.com SVCB",
+      "api.example.com SVCB",
+      "assistant.example.com SVCB",
+      "chat.example.com SVCB",
+      "chat.example.com TXT",
+      "data-cleaner.example.com SVCB",
+      "help.example.com SVCB",
+      "index.example.com SVCB",
+      "multiagent.example.com SVCB",
+      "network.example.com SVCB",
+      "support.example.com SVCB"
+    ],
+    "lookups": ["chat.example.com"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-protected-resolver-reported-bogus": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": ["resolver None"],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-protected-servfail": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": ["resolver None"],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-protected-timeout": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": ["resolver None"],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-protected-untrusted-resolver": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": [],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": ["resolver None"],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-resolver-reported-bogus": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-servfail-HTTPS": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-servfail-SVCB": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s1-timeout": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s2-delegated-both-names-HTTPS": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [true],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
+  },
+  "s2-delegated-both-names-SVCB": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [true],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
+  },
+  "s2-delegated-descriptor": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": "agent-card.json", "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s2-delegated-original-certificate-HTTPS": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [false],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
+  },
+  "s2-delegated-original-certificate-SVCB": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [false],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
+  },
+  "s2-delegated-sni-HTTPS": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [true],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
+  },
+  "s2-delegated-sni-SVCB": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [true],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
+  },
+  "s2-substituted-alias": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [true],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT", "svc.example.net SVCB"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
+  },
+  "s2-substituted-descriptor": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": ["attacker-supplied"], "well_known": "agent-card.json", "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": ["203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json"],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s2-substituted-target-HTTPS": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [true],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
+  },
+  "s2-substituted-target-SVCB": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [true],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": ["203.0.114.66"],
+    "client_hellos": ["203.0.114.66 edge.example.net"],
+    "requests": [
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
+      "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
+  },
+  "s3-unknown-a2a-HTTPS": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s3-unknown-a2a-SVCB": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s3-unknown-indexed": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "mcp", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["_index._agents.example.com TXT", "chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s3-unknown-lookalike": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "mcp", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s3-unknown-mcp-HTTPS": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "mcp", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s3-unknown-mcp-SVCB": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "mcp", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s3-unknown-not-a-stand-in-order01": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s3-unknown-not-a-stand-in-order10": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s4-pinned-descriptor-unreachable": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": ["from-txt"], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["cap.example.com", "chat.example.com"],
+    "dialled": ["203.0.114.20"],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s4-txt-after-servfail-HTTPS": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s4-txt-after-servfail-SVCB": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s4-txt-after-timeout": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": [],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s5-common-name-no-index": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": [
+      "_index._agents.example.com TXT",
+      "agent.example.com SVCB",
+      "api.example.com SVCB",
+      "assistant.example.com SVCB",
+      "chat.example.com SVCB",
+      "chat.example.com TXT",
+      "data-cleaner.example.com SVCB",
+      "help.example.com SVCB",
+      "index.example.com SVCB",
+      "multiagent.example.com SVCB",
+      "network.example.com SVCB",
+      "support.example.com SVCB"
+    ],
+    "lookups": ["edge.example.net"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s5-wildcard-no-index-HTTPS": {
+    "failure": null,
+    "agents": [
+      {"name": "agent", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "api", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "assistant", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "data-cleaner", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "help", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "index", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "multiagent", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "network", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "support", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": [
+      "_index._agents.example.com TXT",
+      "agent.example.com HTTPS",
+      "agent.example.com SVCB",
+      "agent.example.com TXT",
+      "api.example.com HTTPS",
+      "api.example.com SVCB",
+      "api.example.com TXT",
+      "assistant.example.com HTTPS",
+      "assistant.example.com SVCB",
+      "assistant.example.com TXT",
+      "chat.example.com HTTPS",
+      "chat.example.com SVCB",
+      "chat.example.com TXT",
+      "data-cleaner.example.com HTTPS",
+      "data-cleaner.example.com SVCB",
+      "data-cleaner.example.com TXT",
+      "help.example.com HTTPS",
+      "help.example.com SVCB",
+      "help.example.com TXT",
+      "index.example.com HTTPS",
+      "index.example.com SVCB",
+      "index.example.com TXT",
+      "multiagent.example.com HTTPS",
+      "multiagent.example.com SVCB",
+      "multiagent.example.com TXT",
+      "network.example.com HTTPS",
+      "network.example.com SVCB",
+      "network.example.com TXT",
+      "support.example.com HTTPS",
+      "support.example.com SVCB",
+      "support.example.com TXT"
+    ],
+    "lookups": ["edge.example.net"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s5-wildcard-no-index-SVCB": {
+    "failure": null,
+    "agents": [
+      {"name": "agent", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "api", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "assistant", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "data-cleaner", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "help", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "index", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "multiagent", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "network", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false},
+      {"name": "support", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": [
+      "_index._agents.example.com TXT",
+      "agent.example.com SVCB",
+      "agent.example.com TXT",
+      "api.example.com SVCB",
+      "api.example.com TXT",
+      "assistant.example.com SVCB",
+      "assistant.example.com TXT",
+      "chat.example.com SVCB",
+      "chat.example.com TXT",
+      "data-cleaner.example.com SVCB",
+      "data-cleaner.example.com TXT",
+      "help.example.com SVCB",
+      "help.example.com TXT",
+      "index.example.com SVCB",
+      "index.example.com TXT",
+      "multiagent.example.com SVCB",
+      "multiagent.example.com TXT",
+      "network.example.com SVCB",
+      "network.example.com TXT",
+      "support.example.com SVCB",
+      "support.example.com TXT"
+    ],
+    "lookups": ["edge.example.net"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-empty": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-encoded-traversal": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-index-empty": {
+    "failure": null,
+    "agents": [],
+    "invoked": [],
+    "queries": ["_catalog._agents.example.com SVCB", "_index._agents.example.com SVCB"],
+    "lookups": ["_index._aiagents.example.com", "example.com", "index.aiagents.example.com", "index.example.com"],
+    "dialled": ["203.0.114.20"],
+    "client_hellos": ["203.0.114.20 index.example.com"],
+    "requests": ["203.0.114.20 sni=index.example.com host=index.example.com GET /.well-known/ai-catalog.json"],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-leading-slash-entry": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": ["declared"], "well_known": "/.well-known/agent-card.json", "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": ["203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json"],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-list-with-bad-entry": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": ["declared"], "well_known": "agent-card.json", "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": ["203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json"],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-malformed-beside-valid-order01": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-malformed-beside-valid-order10": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-malformed-rrset-order01": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-malformed-rrset-order10": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "edge.example.net", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["edge.example.net"],
+    "dialled": [],
+    "client_hellos": [],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-nested-suffix": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-plain-string-traversal": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-query": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-trailing-octet": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-traversal-HTTPS": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-traversal-SVCB": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-truncated-entry": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-undecodable-HTTPS": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com HTTPS", "chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-undecodable-SVCB": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-undecodable-entry": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  },
+  "s6-zero-length-entry": {
+    "failure": null,
+    "agents": [
+      {"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": [], "well_known": null, "verified": false}
+    ],
+    "invoked": [],
+    "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
+    "lookups": ["chat.example.com"],
+    "dialled": ["203.0.114.10"],
+    "client_hellos": ["203.0.114.10 chat.example.com"],
+    "requests": [
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
+      "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
+    ],
+    "call_connections": [],
+    "call_handshakes": []
+  }
+}

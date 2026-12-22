@@ -1,0 +1,362 @@
+{
+  "$schema": "./schema.json",
+  "format": "dns-aid-client-conformance/1",
+  "scenario": "S3",
+  "title": "Unknown agent protocol",
+  "issues": [
+    319,
+    335,
+    348
+  ],
+  "vectors": [
+    {
+      "id": "s3-known",
+      "title": "A known protocol matches",
+      "control": "positive",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}],
+      "issues": [319],
+      "profile": "legacy",
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "bap": "mcp"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]
+      }
+    },
+    {
+      "id": "s3-known-legacy-alpn",
+      "title": "Transition: a protocol carried in alpn still matches",
+      "control": "positive",
+      "basis": [{"source": "dns-aid-core#319", "requirement": "Keep reading bap and alpn for records already deployed."}],
+      "issues": [319],
+      "profile": "legacy",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["mcp"]}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]
+      }
+    },
+    {
+      "id": "s3-known-other",
+      "title": "A known protocol does not match a filter for another one",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}],
+      "issues": [319],
+      "profile": "legacy",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "bap": "a2a"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
+      "expect": {"decision": "absent", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}, "agents": []}
+    },
+    {
+      "id": "s3-unknown-mcp",
+      "title": "An unknown protocol is not returned as MCP",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}],
+      "issues": [335, 348],
+      "profile": "legacy",
+      "bindings": ["SVCB", "HTTPS"],
+      "notes": "bap (key65402) is the pre-proto carrier this client reads today. #348 covers the same rule.",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "bap": "foo"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
+    },
+    {
+      "id": "s3-unknown-a2a",
+      "title": "An unknown protocol is not returned as A2A",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}],
+      "issues": [335, 348],
+      "profile": "legacy",
+      "bindings": ["SVCB", "HTTPS"],
+      "notes": "bap (key65402) is the pre-proto carrier this client reads today. #348 covers the same rule.",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "bap": "foo"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
+    },
+    {
+      "id": "s3-unknown-lookalike",
+      "title": "A longer token is not matched by prefix",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}],
+      "issues": [335, 348],
+      "profile": "legacy",
+      "notes": "bap (key65402) is the pre-proto carrier this client reads today. #348 covers the same rule.",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "bap": "mcpx=1.0"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
+    },
+    {
+      "id": "s3-unknown-indexed",
+      "title": "An index entry does not lend its protocol to an unknown record",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}],
+      "issues": [335, 348],
+      "profile": "legacy",
+      "notes": "bap (key65402) is the pre-proto carrier this client reads today. #348 covers the same rule. A client may still list the agent, as long as it is not labelled with a protocol it did not declare.",
+      "dns": {
+        "records": [
+          {"name": "_index._agents.example.com", "type": "TXT", "strings": ["agents=chat:mcp"]},
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "bap": "foo"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com"},
+      "expect": {
+        "decision": "unspecified",
+        "reached": {"queries": [{"name": "_index._agents.example.com"}, {"name": "chat.example.com", "type": "BINDING"}]},
+        "forbidden_agents": [{"protocol": "mcp"}, {"protocol": "a2a"}, {"protocol": "https"}]
+      }
+    },
+    {
+      "id": "s3-unknown-beside-known",
+      "title": "Beside an unknown record, only the known one matches",
+      "control": "positive",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}],
+      "issues": [335, 348],
+      "profile": "legacy",
+      "answer_orders": "all",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "params": {"alpn": ["h2"], "bap": "foo"}
+          },
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "bap": "mcp"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]
+      }
+    },
+    {
+      "id": "s3-unknown-not-a-stand-in",
+      "title": "An unknown record does not stand in for a missing protocol",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}],
+      "issues": [335, 348],
+      "profile": "legacy",
+      "answer_orders": "all",
+      "notes": "bap (key65402) is the pre-proto carrier this client reads today. #348 covers the same rule.",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "params": {"alpn": ["h2"], "bap": "foo"}
+          },
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "bap": "mcp"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
+    },
+    {
+      "id": "s3-legacy-unknown-bap-known-alpn",
+      "title": "Transition: a known alpn still counts beside an unknown bap",
+      "control": "positive",
+      "basis": [{"source": "dns-aid-core#348", "requirement": "A modelled alpn id wins over an unknown bap."}],
+      "issues": [348],
+      "profile": "legacy",
+      "notes": "Compatibility behaviour, not a draft rule. Under the proto rules alpn never names the agent protocol: see s3-proto-unknown-known-alpn.",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["a2a"], "bap": "foo"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com"}]
+      }
+    },
+    {
+      "id": "s3-proto-known",
+      "title": "A known proto matches",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "draft-blwm-dawn-common-discovery-parameters-00",
+          "section": "3.2.3",
+          "requirement": "proto carries one agent protocol identifier. alpn never carries it (3.2.1)."
+        },
+        {"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}
+      ],
+      "issues": [319],
+      "profile": "draft",
+      "bindings": ["SVCB", "HTTPS"],
+      "requires_keys": ["proto"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "proto": "mcp"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]
+      }
+    },
+    {
+      "id": "s3-proto-unknown",
+      "title": "An unknown proto never matches",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-blwm-dawn-common-discovery-parameters-00",
+          "section": "3.2.3",
+          "requirement": "proto carries one agent protocol identifier. alpn never carries it (3.2.1)."
+        },
+        {"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}
+      ],
+      "issues": [319],
+      "profile": "draft",
+      "bindings": ["SVCB", "HTTPS"],
+      "requires_keys": ["proto"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["h2"], "proto": "foo"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
+    },
+    {
+      "id": "s3-proto-unknown-known-alpn",
+      "title": "An unknown proto is not rescued by alpn",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-blwm-dawn-common-discovery-parameters-00",
+          "section": "3.2.3",
+          "requirement": "proto carries one agent protocol identifier. alpn never carries it (3.2.1)."
+        },
+        {"source": "dns-aid-core#364", "requirement": "An unknown proto value never matches."}
+      ],
+      "issues": [319],
+      "profile": "draft",
+      "requires_keys": ["proto"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "params": {"alpn": ["a2a"], "proto": "foo"}
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
+    }
+  ]
+}

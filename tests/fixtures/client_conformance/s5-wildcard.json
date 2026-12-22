@@ -1,0 +1,272 @@
+{
+  "$schema": "./schema.json",
+  "format": "dns-aid-client-conformance/1",
+  "scenario": "S5",
+  "title": "Wildcard records and name guessing",
+  "issues": [
+    360,
+    335
+  ],
+  "vectors": [
+    {
+      "id": "s5-wildcard-no-index",
+      "title": "No index and a wildcard: no agents, no guessed names",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 4592",
+          "section": "3.3",
+          "requirement": "A wildcard synthesizes an answer for any name below its closest encloser, so an answer does not show the name was provisioned."
+        },
+        {
+          "source": "dns-aid-core#360",
+          "requirement": "No DNS query for a name that the caller, an index or a description did not supply."
+        },
+        {"source": "dns-aid-core#364", "requirement": "A wildcard SVCB is not reported as an existing agent."}
+      ],
+      "issues": [360, 335],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "*.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com"},
+      "expect": {
+        "decision": "absent",
+        "reached": {"queries": [{"name": "_index._agents.example.com"}]},
+        "agents": [],
+        "allowed_query_names": ["_index._agents.example.com"]
+      }
+    },
+    {
+      "id": "s5-common-name-no-index",
+      "title": "No index and a real record at a common name: still no guessing",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "dns-aid-core#360",
+          "requirement": "No DNS query for a name that the caller, an index or a description did not supply."
+        }
+      ],
+      "issues": [360],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com"},
+      "expect": {
+        "decision": "absent",
+        "reached": {"queries": [{"name": "_index._agents.example.com"}]},
+        "agents": [],
+        "allowed_query_names": ["_index._agents.example.com"]
+      }
+    },
+    {
+      "id": "s5-index",
+      "title": "An explicit index returns exactly the listed agents",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "dns-aid-core#360",
+          "requirement": "No DNS query for a name that the caller, an index or a description did not supply."
+        }
+      ],
+      "issues": [360],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {"name": "_index._agents.example.com", "type": "TXT", "strings": ["agents=billing:a2a,support:a2a"]},
+          {
+            "name": "billing.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          },
+          {
+            "name": "support.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com"},
+      "expect": {
+        "decision": "found",
+        "reached": {
+          "queries": [
+            {"name": "_index._agents.example.com"},
+            {"name": "billing.example.com", "type": "BINDING"},
+            {"name": "support.example.com", "type": "BINDING"}
+          ]
+        },
+        "agents": [
+          {"name": "billing", "protocol": "a2a", "target": "edge.example.net"},
+          {"name": "support", "protocol": "a2a", "target": "edge.example.net"}
+        ],
+        "allowed_query_names": ["_index._agents.example.com", "billing.example.com", "support.example.com"]
+      }
+    },
+    {
+      "id": "s5-wildcard-index",
+      "title": "An explicit index over a wildcard returns only indexed names",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 4592",
+          "section": "3.3",
+          "requirement": "A wildcard synthesizes an answer for any name below its closest encloser, so an answer does not show the name was provisioned."
+        },
+        {
+          "source": "dns-aid-core#360",
+          "requirement": "No DNS query for a name that the caller, an index or a description did not supply."
+        }
+      ],
+      "issues": [360],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {"name": "_index._agents.example.com", "type": "TXT", "strings": ["agents=billing:a2a"]},
+          {
+            "name": "*.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com"},
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "_index._agents.example.com"}, {"name": "billing.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "billing", "protocol": "a2a", "target": "edge.example.net"}],
+        "allowed_query_names": ["_index._agents.example.com", "billing.example.com"]
+      }
+    },
+    {
+      "id": "s5-index-dangling",
+      "title": "An indexed name with no record is not an agent",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "dns-aid-core#360",
+          "requirement": "No DNS query for a name that the caller, an index or a description did not supply."
+        }
+      ],
+      "issues": [360],
+      "dns": {
+        "records": [
+          {"name": "_index._agents.example.com", "type": "TXT", "strings": ["agents=billing:a2a,ghost:a2a"]},
+          {
+            "name": "billing.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com"},
+      "expect": {
+        "decision": "found",
+        "reached": {
+          "queries": [
+            {"name": "_index._agents.example.com"},
+            {"name": "billing.example.com", "type": "BINDING"},
+            {"name": "ghost.example.com", "type": "BINDING"}
+          ]
+        },
+        "agents": [{"name": "billing", "protocol": "a2a", "target": "edge.example.net"}],
+        "allowed_query_names": ["_index._agents.example.com", "billing.example.com", "ghost.example.com"]
+      }
+    },
+    {
+      "id": "s5-wildcard-caller-name",
+      "title": "A caller-supplied name may resolve through a wildcard, unverified",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 4592",
+          "section": "3.3",
+          "requirement": "A wildcard synthesizes an answer for any name below its closest encloser, so an answer does not show the name was provisioned."
+        },
+        {
+          "source": "dns-aid-core#360",
+          "requirement": "No DNS query for a name that the caller, an index or a description did not supply."
+        }
+      ],
+      "issues": [360],
+      "dns": {
+        "records": [
+          {
+            "name": "*.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "anything", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "anything.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "anything", "protocol": "a2a", "target": "edge.example.net", "verified": false}],
+        "allowed_query_names": ["anything.example.com"]
+      }
+    },
+    {
+      "id": "s5-wildcard-dead-endpoint",
+      "title": "A record synthesized from a wildcard does not vouch for its endpoint",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "dns-aid-core#360",
+          "requirement": "A DNS-AID record, including one synthesized from a wildcard, is not evidence that an agent exists. The endpoint establishes that."
+        }
+      ],
+      "issues": [360],
+      "notes": "Establishes that the client neither marks such an agent as verified nor reports a call to it as successful. Refusing the agent at discovery is as good as a failed call, if the client says so. It does not require wildcard detection: a resolver's answer does not show the synthesis.",
+      "dns": {
+        "records": [
+          {
+            "name": "*.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          },
+          {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"}
+        ]
+      },
+      "unreachable": ["203.0.114.66"],
+      "operation": {"type": "discover", "domain": "example.com", "name": "ghost", "protocol": "a2a", "invoke": true},
+      "expect": {
+        "decision": "rejected",
+        "reached": {
+          "queries": [{"name": "ghost.example.com", "type": "BINDING"}],
+          "connection": "203.0.114.66",
+          "or_refused": true
+        },
+        "forbidden_agents": [{"verified": true}]
+      }
+    }
+  ]
+}
