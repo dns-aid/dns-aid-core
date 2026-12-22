@@ -276,7 +276,7 @@
                 },
                 "minItems": 1
               },
-              "authenticated": {
+              "ad_bit": {
                 "type": "boolean",
                 "description": "The resolver sets the AD bit."
               }
@@ -292,7 +292,8 @@
               "type": "object",
               "properties": {
                 "address": {
-                  "type": "string"
+                  "type": "string",
+                  "format": "ipv4"
                 },
                 "certificates": {
                   "type": "array",
@@ -353,6 +354,12 @@
               },
               "allow_legacy_names": {
                 "type": "boolean"
+              },
+              "resolver_issuer": {
+                "enum": [
+                  "trusted",
+                  "untrusted"
+                ]
               }
             },
             "required": [],
@@ -522,8 +529,7 @@
                   "type": "string",
                   "pattern": "^[a-z0-9_*.-]+$",
                   "description": "Lower case, no trailing dot."
-                },
-                "minItems": 1
+                }
               },
               "http": {
                 "type": "object",
@@ -561,7 +567,7 @@
                 "required": [],
                 "additionalProperties": false
               },
-              "tls_name": {
+              "origin": {
                 "type": "string",
                 "pattern": "^[a-z0-9_*.-]+$",
                 "description": "Lower case, no trailing dot."
@@ -571,6 +577,39 @@
               "decision"
             ],
             "additionalProperties": false
+          },
+          "disputed": {
+            "type": "object",
+            "description": "A source that says otherwise, and why the vector does not follow it.",
+            "properties": {
+              "source": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "position": {
+                "type": "string"
+              },
+              "resolution": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "position",
+              "resolution"
+            ],
+            "additionalProperties": false
+          },
+          "unreachable": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "ipv4"
+            },
+            "minItems": 1,
+            "description": "Addresses that refuse connections."
           }
         },
         "required": [

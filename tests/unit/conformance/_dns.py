@@ -6,6 +6,10 @@
 It speaks the real wire protocol, so the client under test uses its own
 resolver, parser and error handling. Wildcards follow RFC 4592. Queries are
 logged so a test can assert what the client did *not* ask.
+
+It plays the *resolver*, not a signed zone: "bogus" is a SERVFAIL with an
+Extended DNS Error and "authenticated" is the AD bit. No signature is ever
+created or checked here.
 """
 
 from __future__ import annotations
@@ -62,7 +66,7 @@ class Zone:
 
     rrsets: dict[tuple[dns.name.Name, str], list[dns.rdata.Rdata]] = field(default_factory=dict)
     outcomes: dict[tuple[dns.name.Name, str], Mapping[str, Any]] = field(default_factory=dict)
-    authenticated: bool = False
+    ad_bit: bool = False
 
     @classmethod
     def build(
@@ -71,10 +75,10 @@ class Zone:
         outcomes: Sequence[Mapping[str, Any]],
         *,
         keys: Mapping[str, str],
-        authenticated: bool = False,
+        ad_bit: bool = False,
     ) -> Zone:
         """Encode vector records; ``keys`` maps symbolic SvcParamKeys to wire keys."""
-        zone = cls(authenticated=authenticated)
+        zone = cls(ad_bit=ad_bit)
         for record in records:
             rdtype = record["type"]
             if rdtype in ("SVCB", "HTTPS"):
@@ -175,7 +179,7 @@ class DnsServer(asyncio.DatagramProtocol):
 
         rcode, rdatas = self.zone.lookup(name, rdtype)
         response.set_rcode(rcode)
-        if self.zone.authenticated:
+        if self.zone.ad_bit:
             response.flags |= dns.flags.AD
         if rdatas:
             response.answer.append(dns.rrset.from_rdata_list(question.name, 60, rdatas))

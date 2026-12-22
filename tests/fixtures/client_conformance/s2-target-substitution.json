@@ -35,7 +35,7 @@
       },
       "hosts": [{"address": "203.0.114.10", "certificates": [{"names": ["chat.example.com"]}], "agent": true}],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "accepted", "tls_name": "chat.example.com"}
+      "expect": {"decision": "accepted", "origin": "chat.example.com"}
     },
     {
       "id": "s2-substituted-target",
@@ -49,8 +49,17 @@
           "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
         },
         {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
           "source": "dns-aid-core#361",
           "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
         }
       ],
       "issues": [361],
@@ -73,7 +82,7 @@
         {"address": "203.0.114.10", "certificates": [{"names": ["chat.example.com"]}], "agent": true}
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "rejected", "http": {"exclusive": true, "requests": []}}
+      "expect": {"decision": "rejected", "origin": "chat.example.com", "http": {"exclusive": true, "requests": []}}
     },
     {
       "id": "s2-substituted-alias",
@@ -107,7 +116,7 @@
       },
       "hosts": [{"address": "203.0.114.66", "certificates": [{"names": ["edge.example.net"]}], "agent": true}],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "rejected", "http": {"exclusive": true, "requests": []}}
+      "expect": {"decision": "rejected", "origin": "chat.example.com", "http": {"exclusive": true, "requests": []}}
     },
     {
       "id": "s2-delegated-original-certificate",
@@ -121,8 +130,17 @@
           "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
         },
         {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
           "source": "dns-aid-core#361",
           "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
         }
       ],
       "issues": [361],
@@ -141,7 +159,7 @@
       },
       "hosts": [{"address": "203.0.114.66", "certificates": [{"names": ["chat.example.com"]}], "agent": true}],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "accepted", "tls_name": "chat.example.com"}
+      "expect": {"decision": "accepted", "origin": "chat.example.com"}
     },
     {
       "id": "s2-delegated-sni",
@@ -155,11 +173,21 @@
           "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
         },
         {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
           "source": "dns-aid-core#361",
           "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
         }
       ],
       "issues": [361],
+      "bindings": ["SVCB", "HTTPS"],
       "notes": "The edge holds valid certificates for both names. Accepting the connection is only correct when the session was authenticated for the original name.",
       "dns": {
         "records": [
@@ -181,7 +209,7 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "accepted", "tls_name": "chat.example.com"}
+      "expect": {"decision": "accepted", "origin": "chat.example.com"}
     },
     {
       "id": "s2-delegated-both-names",
@@ -193,9 +221,20 @@
           "section": "2.3",
           "level": "MUST",
           "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
         }
       ],
       "issues": [361],
+      "bindings": ["SVCB", "HTTPS"],
+      "notes": "The certificate alone cannot show which name was authenticated here. SNI and Host can.",
       "dns": {
         "records": [
           {
@@ -216,7 +255,7 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "accepted"}
+      "expect": {"decision": "accepted", "origin": "chat.example.com"}
     },
     {
       "id": "s2-untrusted-issuer",
@@ -251,7 +290,7 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "rejected", "http": {"exclusive": true, "requests": []}}
+      "expect": {"decision": "rejected", "origin": "chat.example.com", "http": {"exclusive": true, "requests": []}}
     },
     {
       "id": "s2-unrelated-certificate",
@@ -280,7 +319,7 @@
       },
       "hosts": [{"address": "203.0.114.10", "certificates": [{"names": ["other.example.com"]}], "agent": true}],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "rejected", "http": {"exclusive": true, "requests": []}}
+      "expect": {"decision": "rejected", "origin": "chat.example.com", "http": {"exclusive": true, "requests": []}}
     },
     {
       "id": "s2-substituted-descriptor",
@@ -299,7 +338,12 @@
         }
       ],
       "issues": [361],
-      "notes": "draft-mk-dnsop-svcb-well-known-01 section 4 defaults the origin to https at the TargetName when the mapping document defines no authority. This vector follows RFC 9460 section 2.3 and #361. If the DNS-AID draft settles on the TargetName for descriptors, this vector has to change.",
+      "disputed": {
+        "source": "draft-mk-dnsop-svcb-well-known-01",
+        "section": "4",
+        "position": "The document that maps the service to SVCB defines the authority. Where it does not, the origin is https at the TargetName. draft-mozleywilliams-dawn-dnsaid-00 does not define it. Section 5 adds that a suffix in the DNS does not relax endpoint authentication.",
+        "resolution": "The vector holds the published standard: RFC 9460 section 2.3 keeps the original name for certificate validation. It changes only if the DNS-AID document names the TargetName as the authority for descriptors."
+      },
       "dns": {
         "records": [
           {
@@ -324,8 +368,70 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "unspecified",
+        "origin": "chat.example.com",
         "forbidden_agents": [{"capabilities": ["attacker-supplied"]}],
         "http": {"exclusive": true, "requests": []}
+      }
+    },
+    {
+      "id": "s2-delegated-descriptor",
+      "title": "A descriptor on a delegated host is fetched under the agent's own name",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.3",
+          "level": "MUST",
+          "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "9.4",
+          "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Reject a certificate that is valid for the TargetName but not for the original name."
+        },
+        {
+          "source": "dns-aid-core#361",
+          "requirement": "Keep the original name as the URL host, the SNI and the certificate-verification name."
+        }
+      ],
+      "issues": [361],
+      "disputed": {
+        "source": "draft-mk-dnsop-svcb-well-known-01",
+        "section": "4",
+        "position": "The document that maps the service to SVCB defines the authority. Where it does not, the origin is https at the TargetName. draft-mozleywilliams-dawn-dnsaid-00 does not define it. Section 5 adds that a suffix in the DNS does not relax endpoint authentication.",
+        "resolution": "The vector holds the published standard: RFC 9460 section 2.3 keeps the original name for certificate validation. It changes only if the DNS-AID document names the TargetName as the authority for descriptors."
+      },
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a",
+            "params": {"well-known": "agent-card.json"}
+          },
+          {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.66",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "origin": "chat.example.com",
+        "agents": [{"name": "chat", "capabilities": ["declared"]}],
+        "http": {"requests": [{"host": "203.0.114.66", "method": "GET", "path": "/.well-known/agent-card.json"}]}
       }
     }
   ]

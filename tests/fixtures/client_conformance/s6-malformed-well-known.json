@@ -252,7 +252,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -298,7 +298,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -344,7 +344,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -390,7 +390,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -436,7 +436,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -483,7 +483,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -529,7 +529,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -576,7 +576,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -622,7 +622,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -668,7 +668,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -714,7 +714,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -760,7 +760,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -802,7 +802,7 @@
           "source": "RFC 9460",
           "section": "2.2",
           "level": "MUST",
-          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
         },
         {
           "source": "dns-aid-core#322",
@@ -811,7 +811,7 @@
       ],
       "issues": [322],
       "answer_orders": "all",
-      "notes": "RFC 9460 section 2.2 rejects the entire RRset when one RR is malformed. #322 drops only the malformed record. The vector fixes what both agree on and leaves the valid sibling unspecified.",
+      "notes": "The part RFC 9460 and #322 agree on. s6-malformed-rrset covers the part they do not.",
       "dns": {
         "records": [
           {
@@ -834,6 +834,53 @@
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {"decision": "unspecified", "forbidden_agents": [{"target": "edge.example.net"}]}
+    },
+    {
+      "id": "s6-malformed-rrset",
+      "title": "A malformed record makes the whole RRset unusable",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed. If any RR is malformed, the client rejects the entire RRset."
+        },
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        }
+      ],
+      "issues": [322],
+      "answer_orders": "all",
+      "disputed": {
+        "source": "dns-aid-core#322",
+        "position": "Drop the malformed record. Nothing is said about its siblings.",
+        "resolution": "The vector holds the published standard, a MUST on the entire RRset. A client that keeps the valid sibling fails here, also once #322 is implemented as written."
+      },
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "fffe"}}
+          },
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 2,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped"}
     },
     {
       "id": "s6-index-length-prefixed",

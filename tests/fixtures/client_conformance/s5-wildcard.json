@@ -229,6 +229,7 @@
           {"name": "edge.example.net", "type": "A", "address": "203.0.114.66"}
         ]
       },
+      "unreachable": ["203.0.114.66"],
       "operation": {"type": "discover", "domain": "example.com", "name": "ghost", "protocol": "a2a", "invoke": true},
       "expect": {"decision": "rejected", "forbidden_agents": [{"verified": true}]}
     }

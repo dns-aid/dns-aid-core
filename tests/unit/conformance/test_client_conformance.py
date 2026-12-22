@@ -6,20 +6,20 @@
 from __future__ import annotations
 
 import collections
+import copy
 import json
+from pathlib import Path
 from typing import Any
 
 import dns.asyncquery
+import jsonschema
 import pytest
 
+from . import _vectors
 from ._bench import Bench, judge, missing_keys
-from ._known_failures import KNOWN_FAILURES
+from ._known_failures import KNOWN_FAILURES, RECORDED, NonConformanceError, verdict
 from ._tls import CertificateAuthority
-from ._vectors import FORMAT, VECTOR_DIR, Case, iter_cases, load_documents
-
-
-class NonConformanceError(AssertionError):
-    """The client broke a vector's requirement."""
+from ._vectors import Case, iter_cases, load_documents, schema_validator
 
 
 @pytest.fixture(scope="module")
@@ -46,48 +46,70 @@ def _params() -> list[Any]:
     return params
 
 
-def _skip_if_not_applicable(case: Case) -> None:
-    missing = missing_keys(case)
-    if missing:
-        pytest.skip(f"no SvcParamKey number assigned or read yet for {missing} (#319)")
-    transport = case.vector.get("trust", {}).get("resolver_transport")
-    if transport == "doh" and not dns.asyncquery.have_doh:
-        pytest.skip("DNS over HTTPS needs dnspython[doh], which dns-aid does not install (#359)")
-
-
 @pytest.mark.parametrize("case", _params())
 async def test_vector(
     case: Case,
     authorities: tuple[CertificateAuthority, CertificateAuthority],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _skip_if_not_applicable(case)
-    bench = Bench(case, monkeypatch, *authorities)
-    seen = await bench.run()
-    problems = judge(case, seen, await bench.baseline(seen))
+    missing = missing_keys(case)
+    if missing:
+        pytest.skip(f"no SvcParamKey number assigned or read yet for {missing} (#319)")
+    seen = await Bench(case, monkeypatch, *authorities).run()
+    verdict(
+        case.id,
+        KNOWN_FAILURES.get(case.vector["id"]),
+        judge(case, seen),
+        seen.fingerprint(),
+        RECORDED.get(case.id),
+    )
 
-    known = KNOWN_FAILURES.get(case.vector["id"])
-    if known is not None and problems and set(problems) != known.checks:
-        # Not NonConformanceError on purpose: xfail must not swallow a change.
-        raise AssertionError(
-            f"known failure #{known.issue} changed: listed {sorted(known.checks)}, got {problems}"
-        )
-    if problems:
-        raise NonConformanceError("; ".join(f"[{k}] {v}" for k, v in problems.items()))
+
+def test_dns_over_https_is_available() -> None:
+    """The protected-DNS vectors need it, and must not turn into silent failures."""
+    assert dns.asyncquery.have_doh, "install the dev extra: it has what dnspython needs for this"
 
 
 # --- the vectors themselves -------------------------------------------------
 
 
-def test_vectors_match_the_schema() -> None:
-    jsonschema = pytest.importorskip("jsonschema")
-    schema = json.loads((VECTOR_DIR / "schema.json").read_text(encoding="utf-8"))
-    jsonschema.Draft202012Validator.check_schema(schema)
-    validator = jsonschema.Draft202012Validator(schema)
-    for document in load_documents():
-        errors = [f"{e.json_path}: {e.message}" for e in validator.iter_errors(document)]
-        assert not errors, (document["scenario"], errors)
-        assert document["format"] == FORMAT
+def test_the_schema_rejects_mistakes() -> None:
+    """Loading already validates every file. This checks that validation has teeth."""
+    validator = schema_validator()
+    document = copy.deepcopy(load_documents()[0])
+    assert validator.is_valid(document)
+    mistakes: list[tuple[tuple[str | int, ...], Any]] = [
+        (("vectors", 0, "expect", "decison"), "found"),
+        (("vectors", 0, "expect", "decision"), "fine"),
+        (("vectors", 0, "dns", "records", 0, "priority"), "1"),
+        (("vectors", 0, "unreachable"), ["edge.example.net"]),
+        (("vectors", 0, "basis"), []),
+        (("format",), "dns-aid-client-conformance/2"),
+    ]
+    for path, value in mistakes:
+        broken = copy.deepcopy(document)
+        node: Any = broken
+        for step in path[:-1]:
+            node = node[step]
+        node[path[-1]] = value
+        assert not validator.is_valid(broken), path
+
+
+def test_a_file_that_breaks_the_schema_does_not_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = copy.deepcopy(load_documents()[0])
+    (tmp_path / "schema.json").write_bytes((_vectors.VECTOR_DIR / "schema.json").read_bytes())
+    monkeypatch.setattr(_vectors, "VECTOR_DIR", tmp_path)
+    load = load_documents.__wrapped__  # without the cache
+    with pytest.raises(FileNotFoundError):
+        load()
+    (tmp_path / "s1-x.json").write_text(json.dumps(document), encoding="utf-8")
+    assert load() == [document]
+    del document["vectors"][0]["expect"]["decision"]
+    (tmp_path / "s1-x.json").write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(jsonschema.ValidationError):
+        load()
 
 
 def test_vector_ids_are_unique_and_named_after_their_scenario() -> None:
@@ -112,3 +134,8 @@ def test_known_failures_name_a_vector_and_one_of_its_issues() -> None:
     for vector_id, known in KNOWN_FAILURES.items():
         assert known.issue in vectors[vector_id]["issues"], vector_id
         assert known.checks, vector_id
+
+
+def test_every_known_failure_case_is_recorded_and_nothing_else() -> None:
+    expected = {c.id for c in iter_cases() if c.vector["id"] in KNOWN_FAILURES}
+    assert set(RECORDED) == expected

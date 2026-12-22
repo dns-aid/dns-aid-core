@@ -128,8 +128,8 @@
       "expect": {"decision": "failed", "agents": []}
     },
     {
-      "id": "s1-bogus",
-      "title": "DNSSEC-bogus (SERVFAIL with EDE 6) is a failure, not absence",
+      "id": "s1-resolver-reported-bogus",
+      "title": "A resolver's DNSSEC-bogus report (SERVFAIL with EDE 6) is a failure, not absence",
       "control": "negative",
       "basis": [
         {
@@ -145,6 +145,7 @@
         }
       ],
       "issues": [359],
+      "notes": "The bench plays the validating resolver. No signature is created or checked, so this says nothing about DNSSEC chain validation.",
       "dns": {
         "records": [{"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}],
         "outcomes": [{"name": "chat.example.com", "type": "BINDING", "result": "SERVFAIL", "ede": 6}]
@@ -283,6 +284,134 @@
       }
     },
     {
+      "id": "s1-protected-resolver-reported-bogus",
+      "title": "Over protected DNS, a DNSSEC-bogus report allows no fallback at all",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "3.1",
+          "level": "SHOULD",
+          "requirement": "When DNS is cryptographically protected, a client abandons the attempt after SERVFAIL, a transport error or a timeout. Without protection it may treat the failure as fatal or not."
+        },
+        {"source": "RFC 8914", "section": "4.7", "requirement": "Extended DNS Error 6 reports DNSSEC Bogus."},
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "notes": "The bench plays the validating resolver. No signature is created or checked, so this says nothing about DNSSEC chain validation.",
+      "dns": {
+        "records": [
+          {
+            "name": "_chat._a2a._agents.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ],
+        "outcomes": [{"name": "chat.example.com", "type": "SVCB", "result": "SERVFAIL", "ede": 6}]
+      },
+      "trust": {"resolver_transport": "doh", "allow_legacy_names": true},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "failed",
+        "agents": [],
+        "fallback": {
+          "policy": "forbidden",
+          "queries": [
+            {"name": "_chat._a2a._agents.example.com", "type": "SVCB"},
+            {"name": "_chat._a2a._agents.example.com", "type": "HTTPS"},
+            {"name": "chat.example.com", "type": "TXT"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "s1-protected-timeout",
+      "title": "Over protected DNS, a timeout allows no fallback at all",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "3.1",
+          "level": "SHOULD",
+          "requirement": "When DNS is cryptographically protected, a client abandons the attempt after SERVFAIL, a transport error or a timeout. Without protection it may treat the failure as fatal or not."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [
+          {
+            "name": "_chat._a2a._agents.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ],
+        "outcomes": [{"name": "chat.example.com", "type": "SVCB", "result": "TIMEOUT"}]
+      },
+      "trust": {"resolver_transport": "doh", "allow_legacy_names": true},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "failed",
+        "agents": [],
+        "fallback": {
+          "policy": "forbidden",
+          "queries": [
+            {"name": "_chat._a2a._agents.example.com", "type": "SVCB"},
+            {"name": "_chat._a2a._agents.example.com", "type": "HTTPS"},
+            {"name": "chat.example.com", "type": "TXT"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "s1-protected-untrusted-resolver",
+      "title": "A resolver that fails TLS authentication is a failure, and is not asked anything",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "3.1",
+          "level": "SHOULD",
+          "requirement": "When DNS is cryptographically protected, a client abandons the attempt after SERVFAIL, a transport error or a timeout. Without protection it may treat the failure as fatal or not."
+        },
+        {
+          "source": "RFC 9110",
+          "section": "4.3.4",
+          "level": "MUST",
+          "requirement": "The client verifies that the certificate is valid for the origin."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "trust": {"resolver_transport": "doh", "resolver_issuer": "untrusted"},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "failed", "agents": [], "allowed_query_names": []}
+    },
+    {
       "id": "s1-index-servfail",
       "title": "A failed index lookup is not a missing index",
       "control": "negative",
@@ -326,6 +455,7 @@
         }
       ],
       "issues": [359],
+      "notes": "billing.example.com exists but its lookup fails. Returning only chat, as an ordinary result, hides the failure: fewer agents is not a report.",
       "dns": {
         "records": [
           {"name": "_index._agents.example.com", "type": "TXT", "strings": ["agents=chat:a2a,billing:a2a"]},
@@ -335,6 +465,13 @@
             "priority": 1,
             "target": "chat.example.com",
             "agent_protocol": "a2a"
+          },
+          {
+            "name": "billing.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "billing.example.com",
+            "agent_protocol": "a2a"
           }
         ],
         "outcomes": [{"name": "billing.example.com", "type": "SVCB", "result": "SERVFAIL"}]
@@ -343,8 +480,8 @@
       "expect": {"decision": "failed", "forbidden_agents": [{"name": "billing"}]}
     },
     {
-      "id": "s1-dnssec-required-authenticated",
-      "title": "Required DNSSEC is satisfied by an authenticated answer",
+      "id": "s1-dnssec-required-ad-set",
+      "title": "Required DNSSEC accepts an answer with the AD bit",
       "control": "positive",
       "basis": [
         {
@@ -355,6 +492,7 @@
         }
       ],
       "issues": [359],
+      "notes": "The bench plays the validating resolver. No signature is created or checked, so this says nothing about DNSSEC chain validation.",
       "dns": {
         "records": [
           {
@@ -365,15 +503,15 @@
             "agent_protocol": "a2a"
           }
         ],
-        "authenticated": true
+        "ad_bit": true
       },
       "trust": {"require_dnssec": true},
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {"decision": "found", "agents": [{"name": "chat", "target": "chat.example.com", "verified": true}]}
     },
     {
-      "id": "s1-dnssec-required-unauthenticated",
-      "title": "Required DNSSEC refuses an unauthenticated answer, visibly",
+      "id": "s1-dnssec-required-ad-clear",
+      "title": "Required DNSSEC refuses an answer without the AD bit, visibly",
       "control": "negative",
       "basis": [
         {
@@ -384,6 +522,7 @@
         }
       ],
       "issues": [359],
+      "notes": "The bench plays the validating resolver. No signature is created or checked, so this says nothing about DNSSEC chain validation.",
       "dns": {
         "records": [
           {

@@ -10,16 +10,12 @@ run unmodified. Only the edges of the process are replaced:
 - Host names resolve from the vector's A records, so the SSRF guard and its
   address pinning stay active and see public addresses.
 - A TCP connection to one of those addresses lands on the matching loopback
-  TLS server. Any other destination is refused and logged.
+  TLS server. ``_isolation`` turns any other traffic into a test failure.
 """
 
 from __future__ import annotations
 
-import asyncio
-import ipaddress
-import os
-import socket
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,32 +24,66 @@ import dns.resolver
 import pytest
 
 from dns_aid.core.discoverer import discover
-from dns_aid.core.models import DNS_AID_KEY_MAP, AgentRecord
+from dns_aid.core.models import DNS_AID_KEY_MAP, AgentRecord, DNSSECError
 from dns_aid.sdk import AgentClient, SDKConfig
 
+from . import _isolation
 from ._dns import DnsServer, HarnessError, Zone
 from ._tls import CertificateAuthority, HttpsServer, Request
 from ._vectors import Case
 
-_PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
+# Errors with which the client tells its caller that a lookup or its
+# validation failed. NXDOMAIN and NoAnswer are DNS errors too, but they mean
+# absence, so they are not here. An error not listed is not caught: a new type
+# has to be looked at before it counts as evidence.
+FAILURE_ERRORS: tuple[type[Exception], ...] = (
+    DNSSECError,
+    dns.resolver.NoNameservers,
+    dns.exception.Timeout,
+)
 
 
 @dataclass
 class Observation:
-    """Everything a caller, or the network, could see from one run."""
+    """Everything a caller, or the network, could see from one run.
+
+    ``failure`` is the explicit evidence that the client reported a failure.
+    ``DiscoveryResult`` has no field for that today, so an error is the only
+    form. If #359 adds one, read it in :meth:`Bench._operate`; a test in
+    ``test_bench.py`` fails until that is done.
+    """
 
     agents: list[AgentRecord] = field(default_factory=list)
-    error: Exception | None = None
-    result: dict[str, Any] = field(default_factory=dict)
+    failure: str | None = None
     invoked: list[bool] = field(default_factory=list)
     queries: list[tuple[str, str]] = field(default_factory=list)
+    lookups: list[str] = field(default_factory=list)
     dialled: list[str] = field(default_factory=list)
+    client_hellos: dict[str, list[str | None]] = field(default_factory=dict)
     requests: dict[str, list[Request]] = field(default_factory=dict)
 
-    @property
-    def snapshot(self) -> tuple[str, dict[str, Any]]:
-        """The caller-visible outcome, for comparing two runs."""
-        return type(self.error).__name__, self.result
+    def fingerprint(self) -> dict[str, Any]:
+        """The whole observation in comparable form.
+
+        Requests keep duplicates. The rest are sets, because how often a
+        dropped query is retried depends on timing.
+        """
+        return {
+            "failure": self.failure,
+            "agents": sorted((_agent_fields(a) for a in self.agents), key=repr),
+            "invoked": self.invoked,
+            "queries": sorted({f"{name} {rdtype}" for name, rdtype in self.queries}),
+            "lookups": sorted(set(self.lookups)),
+            "dialled": sorted(set(self.dialled)),
+            "client_hellos": sorted(
+                {f"{h} {s}" for h, ss in self.client_hellos.items() for s in ss}
+            ),
+            "requests": sorted(
+                f"{address} sni={r.sni} host={r.host} {r.method} {r.path}"
+                for address, requests in self.requests.items()
+                for r in requests
+            ),
+        }
 
 
 def wire_keys() -> dict[str, str]:
@@ -86,134 +116,85 @@ class Bench:
     trusted: CertificateAuthority
     untrusted: CertificateAuthority
 
-    async def baseline(self, seen: Observation) -> Observation | None:
-        """The run a resolution failure must be told apart from, if the vector forces one.
+    async def run(self) -> Observation:
+        """Run the vector's operation once.
 
-        An empty result is compared with an empty zone, where nothing exists
-        at all. A result with agents (one lookup of several failed, or a
-        fallback was used) is compared with the same zone minus the failures.
+        Raises:
+            HarnessError: the bench could not do its job, or the client tried
+                to reach something outside the vector.
         """
-        if not self.case.outcomes():
-            return None
-        return await self.run(with_records=bool(seen.agents), with_outcomes=False)
-
-    async def run(self, *, with_records: bool = True, with_outcomes: bool = True) -> Observation:
-        """Run the vector's operation once."""
-        vector = self.case.vector
-        outcomes = self.case.outcomes() if with_outcomes else []
+        vector, trust = self.case.vector, self.case.vector.get("trust", {})
+        outcomes = self.case.outcomes()
         zone = Zone.build(
-            [_encode(r) for r in self.case.records()] if with_records else [],
+            [_encode(r) for r in self.case.records()],
             outcomes,
             keys=wire_keys(),
-            authenticated=vector["dns"].get("authenticated", False),
+            ad_bit=vector["dns"].get("ad_bit", False),
         )
         dns_server = DnsServer(zone)
         hosts = {h["address"]: self._host(h) for h in vector.get("hosts", [])}
-        doh = HttpsServer(
-            [((), self.trusted.issue(["resolver.test"], address="127.0.0.1"))],
-            respond=dns_server.answer,
-        )
-        seen = Observation()
-        escapes: list[str] = []
-        with self.monkeypatch.context() as patch:
-            self._isolate_environment(patch)
-            self._route_hosts(patch, zone, hosts, seen, own_ports=lambda: {doh.port})
-            self._guard_resolver(
-                patch, escapes, short=any(o["result"] == "TIMEOUT" for o in outcomes)
+        servers = list(hosts.values())
+        doh: HttpsServer | None = None
+        if trust.get("resolver_transport", "udp") == "doh":
+            doh = self._resolver_endpoint(dns_server, trust)
+            servers.append(doh)
+        else:
+            await dns_server.start()
+        seen, escapes = Observation(), []  # type: tuple[Observation, list[str]]
+
+        def own_ports() -> set[int]:
+            return {s.port for s in servers} | {dns_server.port}
+
+        try:
+            for server in servers:
+                await server.start()
+            nameserver = (
+                f"https://127.0.0.1:{doh.port}/dns-query" if doh else f"127.0.0.1#{dns_server.port}"
             )
-            try:
-                await dns_server.start()
-                for server in (doh, *hosts.values()):
-                    await server.start()
-                await self._operate(self._nameserver(dns_server, doh), seen)
-            finally:
-                dns_server.stop()
-                for server in (doh, *hosts.values()):
-                    await server.stop()
-        if dns_server.errors or escapes:
-            raise HarnessError(f"server errors {dns_server.errors}, escapes {escapes}")
+            ports: dict[str, int | None] = {a: s.port for a, s in hosts.items()}
+            ports.update(dict.fromkeys(vector.get("unreachable", [])))
+            with self.monkeypatch.context() as patch:
+                _isolation.isolate_environment(patch, self.trusted.path)
+                _isolation.guard_sockets(patch, own_ports, escapes)
+                _isolation.guard_lookups(patch, zone, seen.lookups, escapes)
+                _isolation.route_connections(patch, ports, own_ports, seen.dialled, escapes)
+                if trust.get("resolver_issuer") == "untrusted" or any(
+                    o["result"] == "TIMEOUT" for o in outcomes
+                ):
+                    _shorten_waits(patch)
+                await self._operate(nameserver, seen)
+        finally:
+            dns_server.stop()
+            for server in servers:
+                await server.stop()
+        errors = dns_server.errors + [e for s in servers for e in s.errors]
+        if doh and not doh.client_hellos:
+            errors.append("the client never contacted its DNS over HTTPS resolver")
+        if errors or escapes:
+            raise HarnessError(f"left the vector: {escapes}; server errors: {errors}")
         seen.queries = dns_server.queries
-        seen.requests = {address: server.requests for address, server in hosts.items()}
+        seen.client_hellos = {address: s.client_hellos for address, s in hosts.items()}
+        seen.requests = {address: s.requests for address, s in hosts.items()}
         return seen
 
-    def _nameserver(self, dns_server: DnsServer, doh: HttpsServer) -> str:
-        if self.case.vector.get("trust", {}).get("resolver_transport", "udp") == "doh":
-            return f"https://127.0.0.1:{doh.port}/dns-query"
-        return f"127.0.0.1#{dns_server.port}"
+    def _resolver_endpoint(self, dns_server: DnsServer, trust: Mapping[str, Any]) -> HttpsServer:
+        """The same resolver over DNS over HTTPS. The UDP one is then not started."""
+        authority = self._authority(trust.get("resolver_issuer", "trusted"))
+        certificate = authority.issue(["resolver.test"], address="127.0.0.1")
+        return HttpsServer([((), certificate)], respond=dns_server.answer)
+
+    def _authority(self, issuer: str) -> CertificateAuthority:
+        return {"trusted": self.trusted, "untrusted": self.untrusted}[issuer]
 
     def _host(self, host: Mapping[str, Any]) -> HttpsServer:
-        authority = {"trusted": self.trusted, "untrusted": self.untrusted}
         return HttpsServer(
             [
-                (tuple(c["names"]), authority[c.get("issuer", "trusted")].issue(c["names"]))
+                (tuple(c["names"]), self._authority(c.get("issuer", "trusted")).issue(c["names"]))
                 for c in host["certificates"]
             ],
             documents=host.get("documents", {}),
             agent=host.get("agent", False),
         )
-
-    def _isolate_environment(self, patch: pytest.MonkeyPatch) -> None:
-        for variable in list(os.environ):
-            if variable.startswith("DNS_AID_") or variable.upper() in _PROXY_VARS:
-                patch.delenv(variable)
-        patch.delenv("SSL_CERT_DIR", raising=False)
-        patch.setenv("SSL_CERT_FILE", str(self.trusted.path))
-
-    @staticmethod
-    def _route_hosts(
-        patch: pytest.MonkeyPatch,
-        zone: Zone,
-        hosts: Mapping[str, HttpsServer],
-        seen: Observation,
-        own_ports: Callable[[], set[int]],
-    ) -> None:
-        """Resolve names from the vector and connect only to its hosts."""
-        real_getaddrinfo = socket.getaddrinfo
-        real_connect = asyncio.BaseEventLoop.create_connection
-
-        def getaddrinfo(host: Any, port: Any, *args: Any, **kwargs: Any) -> Any:
-            text = host.decode() if isinstance(host, bytes) else str(host)
-            try:
-                ipaddress.ip_address(text)
-            except ValueError:
-                _, rdatas = zone.lookup(dns.name.from_text(text.lower()), "A")
-                if not rdatas:
-                    raise socket.gaierror(socket.EAI_NONAME, "not in vector") from None
-                return [
-                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", (r.to_text(), int(port or 0)))
-                    for r in rdatas
-                ]
-            return real_getaddrinfo(host, port, *args, **kwargs)
-
-        async def create_connection(
-            loop: Any, factory: Any, host: Any = None, port: Any = None, **kwargs: Any
-        ) -> Any:
-            if host == "127.0.0.1" and port in own_ports():
-                return await real_connect(loop, factory, host, port, **kwargs)
-            seen.dialled.append(str(host))
-            if str(host) not in hosts:
-                raise ConnectionRefusedError(f"{host}:{port} is not a host in this vector")
-            return await real_connect(loop, factory, "127.0.0.1", hosts[str(host)].port, **kwargs)
-
-        patch.setattr(socket, "getaddrinfo", getaddrinfo)
-        patch.setattr(asyncio.BaseEventLoop, "create_connection", create_connection)
-
-    @staticmethod
-    def _guard_resolver(patch: pytest.MonkeyPatch, escapes: list[str], *, short: bool) -> None:
-        """Log any use of the system resolver; shorten waits when queries are dropped."""
-        real_reset = dns.resolver.BaseResolver.reset
-
-        def reset(resolver: Any) -> None:
-            real_reset(resolver)
-            if short:
-                resolver.timeout, resolver.lifetime = 0.1, 0.2
-
-        def read_resolv_conf(resolver: Any, source: Any) -> None:
-            escapes.append(f"system resolver read from {source}")
-            raise dns.resolver.NoResolverConfiguration("blocked by the conformance bench")
-
-        patch.setattr(dns.resolver.BaseResolver, "reset", reset)
-        patch.setattr(dns.resolver.BaseResolver, "read_resolv_conf", read_resolv_conf)
 
     async def _operate(self, nameserver: str, seen: Observation) -> None:
         operation = self.case.vector["operation"]
@@ -228,24 +209,25 @@ class Bench:
                 use_http_index=operation.get("index") == "http",
                 nameservers=nameserver,
             )
-        except Exception as exc:
-            # Only errors the client defines, or DNS errors it lets through,
-            # are a report to the caller. Anything else is a crash.
-            if not (
-                type(exc).__module__.startswith("dns_aid.")
-                or isinstance(exc, dns.exception.DNSException)
-            ):
-                raise
-            seen.error = exc
+        except FAILURE_ERRORS as exc:
+            seen.failure = type(exc).__name__
             return
         seen.agents = result.agents
-        seen.result = result.model_dump(
-            mode="json", exclude={"query_time_ms": True, "agents": {"__all__": {"discovered_at"}}}
-        )
         if operation.get("invoke"):
             async with AgentClient(SDKConfig(timeout_seconds=5.0)) as client:
                 for agent in result.agents:
                     seen.invoked.append((await client.invoke(agent)).success)
+
+
+def _shorten_waits(patch: pytest.MonkeyPatch) -> None:
+    """Give up on an unusable resolver after a moment instead of five seconds."""
+    real_reset = dns.resolver.BaseResolver.reset
+
+    def reset(resolver: Any) -> None:
+        real_reset(resolver)
+        resolver.timeout, resolver.lifetime = 0.2, 0.4
+
+    patch.setattr(dns.resolver.BaseResolver, "reset", reset)
 
 
 # --- judging ---------------------------------------------------------------
@@ -269,31 +251,46 @@ def _matches(agent: AgentRecord, wanted: Mapping[str, Any]) -> bool:
     return all(fields[key] == value for key, value in wanted.items())
 
 
-def _decision_error(expected: str, seen: Observation, baseline: Observation | None) -> str | None:
-    differs = seen.error is not None or (
-        baseline is not None and seen.snapshot != baseline.snapshot
-    )
+def _decision_error(expected: str, seen: Observation) -> str | None:
     satisfied = {
-        "found": seen.error is None and bool(seen.agents),
-        "unspecified": True,
-        "absent": not differs and not seen.agents,
-        "failed": differs,
+        "found": seen.failure is None and bool(seen.agents),
+        "absent": seen.failure is None and not seen.agents,
+        # Fewer agents, or none, is not a report. The client has to say so.
+        "failed": seen.failure is not None,
         "dropped": not seen.agents,
         "accepted": bool(seen.invoked) and all(seen.invoked),
         "rejected": not any(seen.invoked),
+        "unspecified": True,
     }[expected]
     if satisfied:
         return None
     found = [_agent_fields(a) for a in seen.agents]
-    return f"expected {expected!r}; agents={found} error={seen.error!r} invoked={seen.invoked}"
+    return f"expected {expected!r}; agents={found} failure={seen.failure} invoked={seen.invoked}"
 
 
-def judge(case: Case, seen: Observation, baseline: Observation | None) -> dict[str, str]:
+def _authority_name(host: str | None) -> str | None:
+    """The name in a Host header. A default ``:443`` is the same authority."""
+    return host.removesuffix(":443").lower() if host is not None else None
+
+
+def _origin_errors(origin: str, seen: Observation) -> dict[str, str]:
+    """Every handshake, aborted ones included, and every request must name the origin."""
+    problems = {}
+    hellos = {sni for snis in seen.client_hellos.values() for sni in snis}
+    if hellos - {origin}:
+        problems["sni"] = f"TLS was started for {sorted(map(str, hellos))}, not {origin!r}"
+    names = {_authority_name(r.host) for requests in seen.requests.values() for r in requests}
+    if names - {origin}:
+        problems["host"] = f"requests were addressed to {sorted(map(str, names))}, not {origin!r}"
+    return problems
+
+
+def judge(case: Case, seen: Observation) -> dict[str, str]:
     """Violated checks by name, empty when the client conforms."""
     expect = case.vector["expect"]
     problems: dict[str, str] = {}
 
-    decision = _decision_error(expect["decision"], seen, baseline)
+    decision = _decision_error(expect["decision"], seen)
     if decision:
         problems["decision"] = decision
 
@@ -336,10 +333,6 @@ def judge(case: Case, seen: Observation, baseline: Observation | None) -> dict[s
     if complaints:
         problems["http"] = "; ".join(complaints)
 
-    if "tls_name" in expect:
-        names = {r.sni for requests in seen.requests.values() for r in requests}
-        if names != {expect["tls_name"]}:
-            problems["tls_name"] = (
-                f"requests were sent over TLS sessions for {names}, not {expect['tls_name']!r}"
-            )
+    if "origin" in expect:
+        problems.update(_origin_errors(expect["origin"], seen))
     return problems

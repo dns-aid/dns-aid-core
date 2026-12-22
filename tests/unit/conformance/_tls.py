@@ -111,6 +111,7 @@ class Request:
     """One HTTP request that got through a completed TLS handshake."""
 
     sni: str | None
+    host: str | None
     method: str
     path: str
 
@@ -122,6 +123,14 @@ class HttpsServer:
     The first certificate is the default, as on a real multi-tenant edge; a
     later one is served when the client's SNI is among its names. ``agent``
     makes POST answer with a JSON-RPC result.
+
+    ``client_hellos`` holds the SNI of every ClientHello, ``None`` when the
+    client sent none. It is filled before the certificate goes out, so it
+    includes handshakes the client then aborts. ``requests`` only has what
+    arrived after a completed handshake.
+
+    The server speaks HTTP/1.1 only, and says so in ALPN. A client that sends
+    HTTP/2 anyway is recorded in ``errors``.
     """
 
     certificates: Sequence[tuple[tuple[str, ...], Path]]
@@ -130,8 +139,10 @@ class HttpsServer:
     respond: Callable[[bytes], bytes | None] | None = None
     requests: list[Request] = field(default_factory=list)
     client_hellos: list[str | None] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
     port: int = 0
     _server: asyncio.Server | None = None
+    _open: set[asyncio.StreamWriter] = field(default_factory=set)
 
     async def start(self) -> None:
         """Listen on an ephemeral loopback port."""
@@ -139,6 +150,7 @@ class HttpsServer:
         for names, pem in self.certificates:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(pem)
+            context.set_alpn_protocols(["http/1.1"])
             contexts.append((names, context))
         default = contexts[0][1]
 
@@ -155,35 +167,46 @@ class HttpsServer:
         self.port = self._server.sockets[0].getsockname()[1]
 
     async def stop(self) -> None:
-        """Stop listening."""
+        """Stop listening and drop connections that are still open."""
         if self._server is not None:
             self._server.close()
+        for writer in list(self._open):
+            writer.close()
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._open.add(writer)
         try:
             head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1")
-            method, path, _ = head.split("\r\n", 1)[0].split(" ", 2)
-            length = 0
-            for line in head.split("\r\n")[1:]:
-                name, _, value = line.partition(":")
-                if name.lower() == "content-length":
-                    length = int(value)
-            body = await reader.readexactly(length)
+            method, path, version = head.split("\r\n", 1)[0].split(" ", 2)
+            if version != "HTTP/1.1":
+                self.errors.append(f"{version} is not supported by the bench")
+                return
+            headers = {
+                name.lower(): value.strip()
+                for name, _, value in (line.partition(":") for line in head.split("\r\n")[1:])
+            }
+            body = await reader.readexactly(int(headers.get("content-length", 0)))
             sni = getattr(writer.get_extra_info("ssl_object"), "sni_seen", None)
-            self.requests.append(Request(sni, method, path))
-            writer.write(self._reply(method, path, body))
+            self.requests.append(Request(sni, headers.get("host"), method, path))
+            reply = self._reply(method, path, body)
+            if reply is None:
+                await reader.read()  # say nothing until the client gives up
+                return
+            writer.write(reply)
             await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError):
             pass  # the client refused the certificate or went away
         finally:
+            self._open.discard(writer)
             writer.close()
 
-    def _reply(self, method: str, path: str, body: bytes) -> bytes:
+    def _reply(self, method: str, path: str, body: bytes) -> bytes | None:
         status, kind, payload = "404 Not Found", "application/json", b"{}"
         if self.respond is not None:
             answer = self.respond(body)
-            if answer is not None:
-                status, kind, payload = "200 OK", "application/dns-message", answer
+            if answer is None:
+                return None
+            status, kind, payload = "200 OK", "application/dns-message", answer
         elif method == "GET" and path in self.documents:
             status, payload = "200 OK", self.documents[path].encode()
         elif method == "POST" and self.agent:

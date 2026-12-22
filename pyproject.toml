@@ -153,6 +153,14 @@ dev = [
     "cyclonedx-bom>=4.0.0",
     "pqcrypto>=0.4.0",
     "common-expression-language>=0.5.0",
+    # Client conformance vectors (tests/unit/conformance): schema validation,
+    # and what dnspython needs for ``nameservers="https://..."``. These are the
+    # requirements of its ``doh`` extra, listed one by one because dnspython
+    # itself must be declared the same way everywhere (test_packaging.py).
+    "jsonschema>=4.26.0",
+    "h2>=4.4",
+    "httpcore2>=2.13",
+    "httpx2>=2.13",
     # cel-python needs google-re2, which has no Python 3.15 wheels yet; on
     # 3.15 CEL runs on the Rust backend only.
     "cel-python>=0.5.0; python_version < '3.15'",

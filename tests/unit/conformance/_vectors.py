@@ -10,12 +10,15 @@ symbolic parts (binding type, answer order) into concrete test cases.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import jsonschema
 
 VECTOR_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "client_conformance"
 FORMAT = "dns-aid-client-conformance/1"
@@ -60,11 +63,27 @@ class Case:
         ]
 
 
+def schema_validator() -> jsonschema.Draft202012Validator:
+    """The validator for ``schema.json``, which is itself checked first."""
+    schema = json.loads((VECTOR_DIR / "schema.json").read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator.check_schema(schema)
+    return jsonschema.Draft202012Validator(
+        schema, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER
+    )
+
+
+@functools.cache
 def load_documents() -> list[dict[str, Any]]:
-    """Every vector file, in name order."""
-    return [
-        json.loads(p.read_text(encoding="utf-8")) for p in sorted(VECTOR_DIR.glob("s[0-9]-*.json"))
-    ]
+    """Every vector file, in name order. A file that breaks the schema does not load."""
+    validator = schema_validator()
+    documents = []
+    for path in sorted(VECTOR_DIR.glob("s[0-9]-*.json")):
+        document = json.loads(path.read_text(encoding="utf-8"))
+        validator.validate(document)
+        documents.append(document)
+    if not documents:
+        raise FileNotFoundError(f"no conformance vectors in {VECTOR_DIR}")
+    return documents
 
 
 def iter_cases() -> Iterator[Case]:

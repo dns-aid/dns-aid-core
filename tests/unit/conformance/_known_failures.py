@@ -3,17 +3,43 @@
 
 """Vectors the Python client does not pass yet, each with its open issue.
 
-This is the only place a failure is accepted, and it is exact: the listed
-checks must fail and no others. A fix, a partial fix or a new regression all
-turn the test red until the entry is updated or removed. The vectors
-themselves always state the requirement, never the current behaviour.
+A known failure is accepted only while the client behaves *exactly* as
+recorded. Two things are compared:
 
-``pytest --runxfail`` ignores this list and shows every failure as a failure.
+- the checks that fail, listed here with the reason, and
+- everything the client did: agents, DNS queries, name lookups, connections,
+  ClientHellos and requests, recorded per case in ``known_failures.json``.
+
+So a second bug cannot hide behind the first one, even when it breaks the same
+check or a check the vector does not have. A fix, a partial fix and a new
+regression all turn the test red until the entry is reviewed.
+
+The vectors themselves always state the requirement, never this behaviour.
+``pytest --runxfail`` ignores the list and shows every failure as a failure.
 """
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+RECORDED: dict[str, dict[str, Any]] = json.loads(
+    Path(__file__).with_name("known_failures.json").read_text(encoding="utf-8")
+)
+
+
+class NonConformanceError(AssertionError):
+    """The client broke a vector's requirement."""
+
+
+class UnexpectedBehaviourError(Exception):
+    """A known failure no longer looks the way it was recorded.
+
+    Not an ``AssertionError``, and never expected: xfail must not swallow it.
+    """
 
 
 @dataclass(frozen=True)
@@ -23,6 +49,41 @@ class KnownFailure:
     issue: int
     checks: frozenset[str]
     reason: str
+
+
+def verdict(
+    case_id: str,
+    known: KnownFailure | None,
+    problems: Mapping[str, str],
+    observed: Mapping[str, Any],
+    recorded: Mapping[str, Any] | None,
+) -> None:
+    """Raise unless the client conforms.
+
+    Raises:
+        NonConformanceError: it does not, exactly as recorded if it is a known failure.
+        UnexpectedBehaviourError: a known failure that changed.
+    """
+    if not problems:
+        return
+    if known is not None:
+        changes = []
+        if set(problems) != known.checks:
+            changes.append(f"failing checks are {sorted(problems)}, listed {sorted(known.checks)}")
+        if recorded is None:
+            changes.append("nothing is recorded for this case")
+        else:
+            changes += [
+                f"{key}: now {observed.get(key)!r}, recorded {recorded.get(key)!r}"
+                for key in sorted({*observed, *recorded})
+                if observed.get(key) != recorded.get(key)
+            ]
+        if changes:
+            raise UnexpectedBehaviourError(
+                f"known failure #{known.issue} changed: {'; '.join(changes)}\n"
+                f"If this is intended, record: {json.dumps({case_id: observed})}"
+            )
+    raise NonConformanceError("; ".join(f"[{k}] {v}" for k, v in problems.items()))
 
 
 def _group(issue: int, checks: str, reason: str, *vectors: str) -> dict[str, KnownFailure]:
@@ -35,10 +96,13 @@ KNOWN_FAILURES: dict[str, KnownFailure] = {
         "decision",
         "discover() returns the same empty result for a failed lookup as for no record",
         "s1-servfail",
-        "s1-bogus",
+        "s1-resolver-reported-bogus",
         "s1-timeout",
         "s1-failure-legacy-name",
         "s1-protected-servfail",
+        "s1-protected-resolver-reported-bogus",
+        "s1-protected-timeout",
+        "s1-protected-untrusted-resolver",
         "s1-index-partial-failure",
         "s4-txt-after-servfail",
         "s4-txt-after-timeout",
@@ -57,28 +121,35 @@ KNOWN_FAILURES: dict[str, KnownFailure] = {
     ),
     **_group(
         361,
-        "decision http",
+        "decision http sni host",
         "TLS authenticates the TargetName, so a host with its own valid certificate is accepted",
         "s2-substituted-target",
         "s2-substituted-alias",
     ),
     **_group(
         361,
-        "decision tls_name",
+        "decision sni",
         "TLS authenticates the TargetName, so a certificate for the agent's own name is refused",
         "s2-delegated-original-certificate",
     ),
     **_group(
         361,
-        "tls_name",
-        "SNI carries the TargetName, so the session is authenticated for the wrong name",
+        "sni host",
+        "SNI and Host carry the TargetName, so the call goes to the wrong origin",
         "s2-delegated-sni",
+        "s2-delegated-both-names",
     ),
     **_group(
         361,
-        "agents http",
+        "agents http sni host",
         "the descriptor is fetched from, and authenticated as, the TargetName",
         "s2-substituted-descriptor",
+    ),
+    **_group(
+        361,
+        "agents http sni",
+        "TLS authenticates the TargetName, so the agent's own descriptor is refused",
+        "s2-delegated-descriptor",
     ),
     **_group(
         335,
@@ -134,6 +205,12 @@ KNOWN_FAILURES: dict[str, KnownFailure] = {
         "agents",
         "a record with a malformed well-known is kept and selected",
         "s6-malformed-beside-valid",
+    ),
+    **_group(
+        322,
+        "decision",
+        "one malformed record does not invalidate its RRset (RFC 9460 section 2.2)",
+        "s6-malformed-rrset",
     ),
     **_group(
         322,
