@@ -1,0 +1,998 @@
+{
+  "$schema": "./schema.json",
+  "format": "dns-aid-client-conformance/1",
+  "scenario": "S6",
+  "title": "Malformed well-known",
+  "issues": [
+    322
+  ],
+  "vectors": [
+    {
+      "id": "s6-length-prefixed",
+      "title": "A length-prefixed suffix is fetched",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        }
+      ],
+      "issues": [322],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "0010637573746f6d2d636172642e6a736f6e"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {
+            "/.well-known/custom-card.json": "{\"capabilities\": [\"declared\"]}",
+            "/.well-known/agent-card.json": "{\"capabilities\": [\"guessed\"]}"
+          }
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
+        "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/custom-card.json"}]}
+      }
+    },
+    {
+      "id": "s6-length-prefixed-list",
+      "title": "A length-prefixed list is decoded",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "0010637573746f6d2d636172642e6a736f6e000b6170692d636174616c6f67"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {
+            "/.well-known/custom-card.json": "{\"capabilities\": [\"declared\"]}",
+            "/.well-known/agent-card.json": "{\"capabilities\": [\"guessed\"]}"
+          }
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
+        "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/custom-card.json"}]}
+      }
+    },
+    {
+      "id": "s6-nested-suffix",
+      "title": "A suffix with more than one segment is valid",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "00106167656e74732f636861742e6a736f6e"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {
+            "/.well-known/agents/chat.json": "{\"capabilities\": [\"declared\"]}",
+            "/.well-known/agent-card.json": "{\"capabilities\": [\"guessed\"]}"
+          }
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
+        "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/agents/chat.json"}]}
+      }
+    },
+    {
+      "id": "s6-transition-plain-string",
+      "title": "Transition: a plain string suffix is still read",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "Decode both the single-string form and the length-prefixed form during the transition."
+        }
+      ],
+      "issues": [322],
+      "profile": "legacy",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": "custom-card.json"}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {
+            "/.well-known/custom-card.json": "{\"capabilities\": [\"declared\"]}",
+            "/.well-known/agent-card.json": "{\"capabilities\": [\"guessed\"]}"
+          }
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
+        "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/custom-card.json"}]}
+      }
+    },
+    {
+      "id": "s6-transition-absolute-path",
+      "title": "Transition: a plain string absolute path is still read",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "Keep reading absolute paths from already-deployed records for a transition period."
+        }
+      ],
+      "issues": [322],
+      "profile": "legacy",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": "/.well-known/custom-card.json"}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {
+            "/.well-known/custom-card.json": "{\"capabilities\": [\"declared\"]}",
+            "/.well-known/agent-card.json": "{\"capabilities\": [\"guessed\"]}"
+          }
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
+        "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/custom-card.json"}]}
+      }
+    },
+    {
+      "id": "s6-empty",
+      "title": "An empty value is malformed, not absent",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": ""}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-zero-length-entry",
+      "title": "A zero-length entry is malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "000f6167656e742d636172642e6a736f6e0000"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-truncated-entry",
+      "title": "An entry that runs past the value is malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "00406167656e742d636172642e6a736f6e"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-trailing-octet",
+      "title": "A trailing octet is malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "000f6167656e742d636172642e6a736f6e78"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-undecodable",
+      "title": "Octets that are not text are malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "fffe"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-undecodable-entry",
+      "title": "A well-formed entry that is not text is malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "0002fffe"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-traversal",
+      "title": "A dot segment is malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "00122e2e2f6167656e742d636172642e6a736f6e"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-encoded-traversal",
+      "title": "A percent-encoded dot segment is malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "00162532652532652f6167656e742d636172642e6a736f6e"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-query",
+      "title": "A query component is malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "00166167656e742d636172642e6a736f6e3f6e6578743d78"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-leading-slash-entry",
+      "title": "A length-prefixed absolute path is malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "001c2f2e77656c6c2d6b6e6f776e2f6167656e742d636172642e6a736f6e"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-list-with-bad-entry",
+      "title": "One invalid suffix makes the whole value malformed",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "000f6167656e742d636172642e6a736f6e00082e2e2f61646d696e"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-plain-string-traversal",
+      "title": "Transition: an invalid plain string is malformed too",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        },
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "profile": "legacy",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "2e2e2f6167656e742d636172642e6a736f6e"}}
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-malformed-beside-valid",
+      "title": "A malformed record never surfaces beside a valid one",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "2.2",
+          "level": "MUST",
+          "requirement": "A SvcParamValue without the expected format makes the RR malformed, and it is not used."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "answer_orders": "all",
+      "notes": "RFC 9460 section 2.2 rejects the entire RRset when one RR is malformed. #322 drops only the malformed record. The vector fixes what both agree on and leaves the valid sibling unspecified.",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a",
+            "params": {"well-known": {"hex": "fffe"}}
+          },
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 2,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          },
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "unspecified", "forbidden_agents": [{"target": "edge.example.net"}]}
+    },
+    {
+      "id": "s6-index-length-prefixed",
+      "title": "An index pointer's declared suffix is fetched",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "_index._agents.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "index.example.com",
+            "params": {"alpn": ["h2"], "well-known": {"hex": "00106d6f64656c6d61726b65742e6a736f6e"}}
+          },
+          {"name": "index.example.com", "type": "A", "address": "203.0.114.20"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.20",
+          "certificates": [{"names": ["index.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/modelmarket.json": "{\"agents\": {}}", "/.well-known/ai-catalog.json": "{\"agents\": {}}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "index": "http"},
+      "expect": {
+        "decision": "unspecified",
+        "http": {"requests": [{"host": "203.0.114.20", "method": "GET", "path": "/.well-known/modelmarket.json"}]}
+      }
+    },
+    {
+      "id": "s6-index-undecodable",
+      "title": "A malformed index pointer does not trigger a default path",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.2",
+          "requirement": "Each suffix is segment-nz *( \"/\" segment ): no leading slash, no dot segments (also when percent-encoded), no query or fragment. Anything else makes the RR malformed."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "_index._agents.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "index.example.com",
+            "params": {"alpn": ["h2"], "well-known": {"hex": "fffe"}}
+          },
+          {"name": "index.example.com", "type": "A", "address": "203.0.114.20"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.20",
+          "certificates": [{"names": ["index.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/modelmarket.json": "{\"agents\": {}}", "/.well-known/ai-catalog.json": "{\"agents\": {}}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "index": "http"},
+      "expect": {"decision": "unspecified", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-index-truncated",
+      "title": "A truncated index pointer does not trigger a default path",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "_index._agents.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "index.example.com",
+            "params": {"alpn": ["h2"], "well-known": {"hex": "00406d6f64656c6d61726b65742e6a736f6e"}}
+          },
+          {"name": "index.example.com", "type": "A", "address": "203.0.114.20"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.20",
+          "certificates": [{"names": ["index.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/modelmarket.json": "{\"agents\": {}}", "/.well-known/ai-catalog.json": "{\"agents\": {}}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "index": "http"},
+      "expect": {"decision": "unspecified", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s6-index-empty",
+      "title": "An empty index suffix does not trigger a default path",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mk-dnsop-svcb-well-known-01",
+          "section": "2.1",
+          "requirement": "A value that ends inside an entry, or holds a zero-length entry, makes the RR malformed."
+        },
+        {
+          "source": "dns-aid-core#322",
+          "requirement": "If well-known is present but unparseable, drop the record. Do not strip the key and fall back to a default path."
+        }
+      ],
+      "issues": [322],
+      "dns": {
+        "records": [
+          {
+            "name": "_index._agents.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "index.example.com",
+            "params": {"alpn": ["h2"], "well-known": {"hex": ""}}
+          },
+          {"name": "index.example.com", "type": "A", "address": "203.0.114.20"}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.20",
+          "certificates": [{"names": ["index.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/modelmarket.json": "{\"agents\": {}}", "/.well-known/ai-catalog.json": "{\"agents\": {}}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "index": "http"},
+      "expect": {"decision": "unspecified", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    }
+  ]
+}

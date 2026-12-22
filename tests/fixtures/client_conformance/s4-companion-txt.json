@@ -1,0 +1,350 @@
+{
+  "$schema": "./schema.json",
+  "format": "dns-aid-client-conformance/1",
+  "scenario": "S4",
+  "title": "Companion TXT without a service record",
+  "issues": [
+    365,
+    359
+  ],
+  "vectors": [
+    {
+      "id": "s4-service-with-unrelated-txt",
+      "title": "SPF and verification strings beside a service record are ignored",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "dns-aid-core#365",
+          "requirement": "TXT strings that are not DNS-AID keys are ignored: the TXT RRset may also hold SPF or other records."
+        }
+      ],
+      "issues": [365],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          },
+          {"name": "chat.example.com", "type": "TXT", "strings": ["v=spf1 include:_spf.example.net -all"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["site-verification=0123456789"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["key=value; not dns-aid"]}
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": []}]
+      }
+    },
+    {
+      "id": "s4-companion-only",
+      "title": "Companion TXT without a service record is ignored",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "A companion TXT with no SVCB at the same owner is ignored."}],
+      "issues": [365],
+      "dns": {
+        "records": [
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["proto=a2a"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["well-known=agent-card.json"]}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"from-txt\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "absent", "agents": [], "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s4-capabilities-only",
+      "title": "Legacy metadata TXT without a service record is ignored",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "A companion TXT with no SVCB at the same owner is ignored."}],
+      "issues": [365],
+      "dns": {
+        "records": [
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["capabilities=from-txt"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["version=1.0.0"]}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"from-txt\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "absent", "agents": [], "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s4-legacy-endpoint-only",
+      "title": "By default, a legacy endpoint TXT does not establish an agent",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "A companion TXT with no SVCB at the same owner is ignored."}],
+      "issues": [365],
+      "profile": "legacy",
+      "notes": "#193/#351 propose this form behind an opt-in, and #365 allows it read-only, on absence only, marked degraded. The vector covers the default configuration.",
+      "dns": {
+        "records": [
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["v=1 target=edge.example.net port=443 alpn=a2a"]}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"from-txt\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "absent", "agents": [], "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s4-indexed-companion-only",
+      "title": "An index entry whose owner has only TXT is not an agent",
+      "control": "negative",
+      "basis": [{"source": "dns-aid-core#364", "requirement": "A companion TXT with no SVCB at the same owner is ignored."}],
+      "issues": [365],
+      "dns": {
+        "records": [
+          {"name": "_index._agents.example.com", "type": "TXT", "strings": ["agents=chat:a2a"]},
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["proto=a2a"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["well-known=agent-card.json"]}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"from-txt\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com"},
+      "expect": {"decision": "absent", "agents": [], "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+    },
+    {
+      "id": "s4-txt-after-servfail",
+      "title": "TXT is not consulted after a failed service lookup",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "Companion TXT data is never used after an SVCB lookup failure."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359, 365],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["proto=a2a"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["well-known=agent-card.json"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["v=1 target=edge.example.net port=443 alpn=a2a"]}
+        ],
+        "outcomes": [{"name": "chat.example.com", "type": "BINDING", "result": "SERVFAIL"}]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"from-txt\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "failed",
+        "agents": [],
+        "fallback": {"policy": "forbidden", "queries": [{"name": "chat.example.com", "type": "TXT"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
+    },
+    {
+      "id": "s4-txt-after-timeout",
+      "title": "TXT is not consulted after a service lookup times out",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "Companion TXT data is never used after an SVCB lookup failure."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359, 365],
+      "dns": {
+        "records": [
+          {"name": "chat.example.com", "type": "A", "address": "203.0.114.10"},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["proto=a2a"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["well-known=agent-card.json"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["v=1 target=edge.example.net port=443 alpn=a2a"]}
+        ],
+        "outcomes": [{"name": "chat.example.com", "type": "BINDING", "result": "TIMEOUT"}]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.10",
+          "certificates": [{"names": ["chat.example.com"]}],
+          "agent": true,
+          "documents": {"/.well-known/agent-card.json": "{\"capabilities\": [\"from-txt\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "failed",
+        "agents": [],
+        "fallback": {"policy": "forbidden", "queries": [{"name": "chat.example.com", "type": "TXT"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
+    },
+    {
+      "id": "s4-conflict-service-wins",
+      "title": "Conflicting TXT does not change what the service record says",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "Companion TXT only fills in keys missing from a successfully retrieved SVCB record."
+        }
+      ],
+      "issues": [365, 359],
+      "notes": "Neither -00 draft states a precedence rule for a key present in both. #359 limits companion TXT to keys missing from the service record.",
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          },
+          {"name": "chat.example.com", "type": "TXT", "strings": ["proto=mcp"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["bap=mcp"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["dnsaid_bap=mcp"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["port=8443"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["target=edge.example.net"]}
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443}]
+      }
+    },
+    {
+      "id": "s4-conflict-no-match",
+      "title": "Conflicting TXT does not make a record match another protocol",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "Companion TXT only fills in keys missing from a successfully retrieved SVCB record."
+        }
+      ],
+      "issues": [365, 359],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          },
+          {"name": "chat.example.com", "type": "TXT", "strings": ["proto=mcp"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["bap=mcp"]},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["dnsaid_bap=mcp"]}
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
+      "expect": {"decision": "absent", "agents": []}
+    },
+    {
+      "id": "s4-pinned-descriptor",
+      "title": "A pinned descriptor that verifies supplies the capabilities",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "draft-mozleywilliams-dnsop-dnsaid-02",
+          "section": "6.1",
+          "level": "MUST",
+          "requirement": "A digest mismatch makes the consumer refuse the record."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"cap": "https://cap.example.com/cap.json", "cap-sha256": "PsrS1w0KtamAk0vOjROxfSEiyGgzFkJIJFBadGhsr6M"}
+          },
+          {"name": "cap.example.com", "type": "A", "address": "203.0.114.20"},
+          {"name": "chat.example.com", "type": "TXT", "strings": ["capabilities=from-txt"]}
+        ]
+      },
+      "hosts": [
+        {
+          "address": "203.0.114.20",
+          "certificates": [{"names": ["cap.example.com"]}],
+          "agent": true,
+          "documents": {"/cap.json": "{\"capabilities\": [\"declared\"]}"}
+        }
+      ],
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "found", "agents": [{"name": "chat", "capabilities": ["declared"]}]}
+    },
+    {
+      "id": "s4-pinned-descriptor-unreachable",
+      "title": "TXT does not replace a pinned descriptor that cannot be fetched",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "capabilities is never filled from an unverified source unless the caller opts in."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a",
+            "params": {"cap": "https://cap.example.com/cap.json", "cap-sha256": "PsrS1w0KtamAk0vOjROxfSEiyGgzFkJIJFBadGhsr6M"}
+          },
+          {"name": "chat.example.com", "type": "TXT", "strings": ["capabilities=from-txt"]}
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "unspecified", "forbidden_agents": [{"capabilities": ["from-txt"]}]}
+    }
+  ]
+}

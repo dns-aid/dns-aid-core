@@ -1,0 +1,403 @@
+{
+  "$schema": "./schema.json",
+  "format": "dns-aid-client-conformance/1",
+  "scenario": "S1",
+  "title": "DNS failure versus absence",
+  "issues": [
+    359
+  ],
+  "vectors": [
+    {
+      "id": "s1-found",
+      "title": "A published record is found",
+      "control": "positive",
+      "basis": [{"source": "RFC 9460", "section": "3", "requirement": "A successful lookup yields the ServiceMode records."}],
+      "issues": [359],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443}]
+      }
+    },
+    {
+      "id": "s1-nxdomain",
+      "title": "NXDOMAIN is ordinary absence",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 2308",
+          "section": "2",
+          "requirement": "NXDOMAIN and NODATA are the two forms of a genuine negative answer."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "dns": {"records": [{"name": "example.com", "type": "A", "address": "203.0.114.10"}]},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "absent", "agents": []}
+    },
+    {
+      "id": "s1-nodata",
+      "title": "NODATA is ordinary absence",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "RFC 2308",
+          "section": "2",
+          "requirement": "NXDOMAIN and NODATA are the two forms of a genuine negative answer."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "dns": {"records": [{"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}]},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "absent", "agents": []}
+    },
+    {
+      "id": "s1-absence-legacy-name",
+      "title": "On absence, an opted-in client may try the legacy -01 owner name",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "profile": "legacy",
+      "dns": {
+        "records": [
+          {
+            "name": "_chat._a2a._agents.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "trust": {"allow_legacy_names": true},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443}],
+        "fallback": {"policy": "required", "queries": [{"name": "_chat._a2a._agents.example.com", "type": "SVCB"}]}
+      }
+    },
+    {
+      "id": "s1-servfail",
+      "title": "SERVFAIL is a failure, not absence",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "3.1",
+          "level": "SHOULD",
+          "requirement": "When DNS is cryptographically protected, a client abandons the attempt after SERVFAIL, a transport error or a timeout. Without protection it may treat the failure as fatal or not."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "bindings": ["SVCB", "HTTPS"],
+      "dns": {
+        "records": [{"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}],
+        "outcomes": [{"name": "chat.example.com", "type": "BINDING", "result": "SERVFAIL"}]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "failed", "agents": []}
+    },
+    {
+      "id": "s1-bogus",
+      "title": "DNSSEC-bogus (SERVFAIL with EDE 6) is a failure, not absence",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "3.1",
+          "level": "SHOULD",
+          "requirement": "When DNS is cryptographically protected, a client abandons the attempt after SERVFAIL, a transport error or a timeout. Without protection it may treat the failure as fatal or not."
+        },
+        {"source": "RFC 8914", "section": "4.7", "requirement": "Extended DNS Error 6 reports DNSSEC Bogus."},
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [{"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}],
+        "outcomes": [{"name": "chat.example.com", "type": "BINDING", "result": "SERVFAIL", "ede": 6}]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "failed", "agents": []}
+    },
+    {
+      "id": "s1-timeout",
+      "title": "A resolver that never answers is a failure, not absence",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "3.1",
+          "level": "SHOULD",
+          "requirement": "When DNS is cryptographically protected, a client abandons the attempt after SERVFAIL, a transport error or a timeout. Without protection it may treat the failure as fatal or not."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [{"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}],
+        "outcomes": [{"name": "chat.example.com", "type": "BINDING", "result": "TIMEOUT"}]
+      },
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "failed", "agents": []}
+    },
+    {
+      "id": "s1-failure-legacy-name",
+      "title": "A failure stays a failure when a legacy record exists",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "3.1",
+          "level": "SHOULD",
+          "requirement": "When DNS is cryptographically protected, a client abandons the attempt after SERVFAIL, a transport error or a timeout. Without protection it may treat the failure as fatal or not."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "profile": "legacy",
+      "notes": "Over unprotected DNS, RFC 9460 section 3.1 lets the client fall back. #359 then wants the result marked degraded, so it must still differ from plain absence.",
+      "dns": {
+        "records": [
+          {
+            "name": "_chat._a2a._agents.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ],
+        "outcomes": [{"name": "chat.example.com", "type": "SVCB", "result": "SERVFAIL"}]
+      },
+      "trust": {"allow_legacy_names": true},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "failed",
+        "fallback": {"policy": "permitted", "queries": [{"name": "_chat._a2a._agents.example.com", "type": "SVCB"}]}
+      }
+    },
+    {
+      "id": "s1-protected-found",
+      "title": "Discovery works over DNS over HTTPS",
+      "control": "positive",
+      "basis": [{"source": "RFC 8484", "section": "4", "requirement": "DNS queries over HTTPS."}],
+      "issues": [359],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "trust": {"resolver_transport": "doh"},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "found",
+        "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443}]
+      }
+    },
+    {
+      "id": "s1-protected-servfail",
+      "title": "Over protected DNS, a failure allows no fallback at all",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "RFC 9460",
+          "section": "3.1",
+          "level": "SHOULD",
+          "requirement": "When DNS is cryptographically protected, a client abandons the attempt after SERVFAIL, a transport error or a timeout. Without protection it may treat the failure as fatal or not."
+        },
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [
+          {
+            "name": "_chat._a2a._agents.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "edge.example.net",
+            "agent_protocol": "a2a"
+          }
+        ],
+        "outcomes": [{"name": "chat.example.com", "type": "SVCB", "result": "SERVFAIL"}]
+      },
+      "trust": {"resolver_transport": "doh", "allow_legacy_names": true},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {
+        "decision": "failed",
+        "agents": [],
+        "fallback": {
+          "policy": "forbidden",
+          "queries": [
+            {"name": "_chat._a2a._agents.example.com", "type": "SVCB"},
+            {"name": "_chat._a2a._agents.example.com", "type": "HTTPS"},
+            {"name": "chat.example.com", "type": "TXT"}
+          ]
+        }
+      }
+    },
+    {
+      "id": "s1-index-servfail",
+      "title": "A failed index lookup is not a missing index",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        },
+        {
+          "source": "dns-aid-core#360",
+          "requirement": "No DNS query for a name that the caller, an index or a description did not supply."
+        }
+      ],
+      "issues": [359, 360],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          }
+        ],
+        "outcomes": [
+          {"name": "_index._agents.example.com", "type": "TXT", "result": "SERVFAIL"},
+          {"name": "_index._agents.example.com", "type": "SVCB", "result": "SERVFAIL"}
+        ]
+      },
+      "operation": {"type": "discover", "domain": "example.com"},
+      "expect": {"decision": "failed", "agents": [], "allowed_query_names": ["_index._agents.example.com"]}
+    },
+    {
+      "id": "s1-index-partial-failure",
+      "title": "One failed entry is reported even when the others resolve",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "dns-aid-core#359",
+          "requirement": "A SERVFAIL, timeout or DNSSEC-bogus lookup is reported as a failure, never as an empty result."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [
+          {"name": "_index._agents.example.com", "type": "TXT", "strings": ["agents=chat:a2a,billing:a2a"]},
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          }
+        ],
+        "outcomes": [{"name": "billing.example.com", "type": "SVCB", "result": "SERVFAIL"}]
+      },
+      "operation": {"type": "discover", "domain": "example.com"},
+      "expect": {"decision": "failed", "forbidden_agents": [{"name": "billing"}]}
+    },
+    {
+      "id": "s1-dnssec-required-authenticated",
+      "title": "Required DNSSEC is satisfied by an authenticated answer",
+      "control": "positive",
+      "basis": [
+        {
+          "source": "draft-mozleywilliams-dawn-dnsaid-00",
+          "section": "6.4",
+          "level": "SHOULD",
+          "requirement": "Consumers validate DNSSEC and refuse to act on bogus or unverifiable records."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          }
+        ],
+        "authenticated": true
+      },
+      "trust": {"require_dnssec": true},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "found", "agents": [{"name": "chat", "target": "chat.example.com", "verified": true}]}
+    },
+    {
+      "id": "s1-dnssec-required-unauthenticated",
+      "title": "Required DNSSEC refuses an unauthenticated answer, visibly",
+      "control": "negative",
+      "basis": [
+        {
+          "source": "draft-mozleywilliams-dawn-dnsaid-00",
+          "section": "6.4",
+          "level": "SHOULD",
+          "requirement": "Consumers validate DNSSEC and refuse to act on bogus or unverifiable records."
+        }
+      ],
+      "issues": [359],
+      "dns": {
+        "records": [
+          {
+            "name": "chat.example.com",
+            "type": "BINDING",
+            "priority": 1,
+            "target": "chat.example.com",
+            "agent_protocol": "a2a"
+          }
+        ]
+      },
+      "trust": {"require_dnssec": true},
+      "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
+      "expect": {"decision": "failed", "agents": []}
+    }
+  ]
+}

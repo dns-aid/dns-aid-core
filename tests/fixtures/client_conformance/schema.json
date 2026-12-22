@@ -1,0 +1,599 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DNS-AID client conformance vectors",
+  "description": "See README.md for the meaning of each field.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "const": "dns-aid-client-conformance/1"
+    },
+    "scenario": {
+      "enum": [
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S5",
+        "S6"
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      },
+      "minItems": 1
+    },
+    "vectors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^s[1-6]-[a-z0-9-]+$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "control": {
+            "enum": [
+              "positive",
+              "negative"
+            ],
+            "description": "positive: something legitimate must keep working. negative: something must not happen."
+          },
+          "basis": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "section": {
+                  "type": "string"
+                },
+                "level": {
+                  "enum": [
+                    "MUST",
+                    "SHOULD",
+                    "MAY"
+                  ]
+                },
+                "requirement": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "source",
+                "requirement"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 1
+          },
+          "profile": {
+            "enum": [
+              "legacy",
+              "draft"
+            ],
+            "description": "legacy: deployed or transition behaviour. draft: needs the proto wire format."
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "SVCB",
+                "HTTPS"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "answer_orders": {
+            "const": "all"
+          },
+          "requires_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "notes": {
+            "type": "string"
+          },
+          "dns": {
+            "type": "object",
+            "properties": {
+              "records": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_*.-]+$",
+                          "description": "Lower case, no trailing dot."
+                        },
+                        "type": {
+                          "enum": [
+                            "BINDING",
+                            "SVCB",
+                            "HTTPS"
+                          ]
+                        },
+                        "priority": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "target": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_*.-]+$",
+                          "description": "Lower case, no trailing dot."
+                        },
+                        "agent_protocol": {
+                          "type": "string"
+                        },
+                        "params": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "oneOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "integer"
+                              },
+                              {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "hex": {
+                                    "type": "string",
+                                    "pattern": "^([0-9a-f]{2})*$"
+                                  }
+                                },
+                                "required": [
+                                  "hex"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "type",
+                        "priority",
+                        "target"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_*.-]+$",
+                          "description": "Lower case, no trailing dot."
+                        },
+                        "type": {
+                          "const": "TXT"
+                        },
+                        "strings": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "minItems": 1
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "type",
+                        "strings"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_*.-]+$",
+                          "description": "Lower case, no trailing dot."
+                        },
+                        "type": {
+                          "const": "A"
+                        },
+                        "address": {
+                          "type": "string",
+                          "format": "ipv4"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "type",
+                        "address"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "outcomes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9_*.-]+$",
+                      "description": "Lower case, no trailing dot."
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "enum": [
+                        "SERVFAIL",
+                        "TIMEOUT"
+                      ]
+                    },
+                    "ede": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "type",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "authenticated": {
+                "type": "boolean",
+                "description": "The resolver sets the AD bit."
+              }
+            },
+            "required": [
+              "records"
+            ],
+            "additionalProperties": false
+          },
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "address": {
+                  "type": "string"
+                },
+                "certificates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "names": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_*.-]+$",
+                          "description": "Lower case, no trailing dot."
+                        },
+                        "minItems": 1
+                      },
+                      "issuer": {
+                        "enum": [
+                          "trusted",
+                          "untrusted"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "names"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1
+                },
+                "documents": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "agent": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "address",
+                "certificates"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "trust": {
+            "type": "object",
+            "properties": {
+              "resolver_transport": {
+                "enum": [
+                  "udp",
+                  "doh"
+                ]
+              },
+              "require_dnssec": {
+                "type": "boolean"
+              },
+              "allow_legacy_names": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "operation": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "const": "discover"
+              },
+              "domain": {
+                "type": "string",
+                "pattern": "^[a-z0-9_*.-]+$",
+                "description": "Lower case, no trailing dot."
+              },
+              "name": {
+                "type": "string"
+              },
+              "protocol": {
+                "type": "string"
+              },
+              "index": {
+                "const": "http"
+              },
+              "invoke": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "type",
+              "domain"
+            ],
+            "additionalProperties": false
+          },
+          "expect": {
+            "type": "object",
+            "properties": {
+              "decision": {
+                "enum": [
+                  "found",
+                  "absent",
+                  "failed",
+                  "dropped",
+                  "accepted",
+                  "rejected",
+                  "unspecified"
+                ]
+              },
+              "agents": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "string"
+                    },
+                    "target": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9_*.-]+$",
+                      "description": "Lower case, no trailing dot."
+                    },
+                    "port": {
+                      "type": "integer"
+                    },
+                    "capabilities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "well_known": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false,
+                  "minProperties": 1
+                }
+              },
+              "forbidden_agents": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "string"
+                    },
+                    "target": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9_*.-]+$",
+                      "description": "Lower case, no trailing dot."
+                    },
+                    "port": {
+                      "type": "integer"
+                    },
+                    "capabilities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "well_known": {
+                      "type": "string"
+                    },
+                    "verified": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false,
+                  "minProperties": 1
+                },
+                "minItems": 1
+              },
+              "fallback": {
+                "type": "object",
+                "properties": {
+                  "policy": {
+                    "enum": [
+                      "forbidden",
+                      "permitted",
+                      "required"
+                    ]
+                  },
+                  "queries": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_*.-]+$",
+                          "description": "Lower case, no trailing dot."
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "policy",
+                  "queries"
+                ],
+                "additionalProperties": false
+              },
+              "allowed_query_names": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_*.-]+$",
+                  "description": "Lower case, no trailing dot."
+                },
+                "minItems": 1
+              },
+              "http": {
+                "type": "object",
+                "properties": {
+                  "requests": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "host": {
+                          "type": "string"
+                        },
+                        "method": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "host",
+                        "method",
+                        "path"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "exclusive": {
+                    "type": "boolean"
+                  },
+                  "connections_allowed": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "tls_name": {
+                "type": "string",
+                "pattern": "^[a-z0-9_*.-]+$",
+                "description": "Lower case, no trailing dot."
+              }
+            },
+            "required": [
+              "decision"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "control",
+          "basis",
+          "issues",
+          "dns",
+          "operation",
+          "expect"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "format",
+    "scenario",
+    "title",
+    "issues",
+    "vectors"
+  ],
+  "additionalProperties": false
+}
