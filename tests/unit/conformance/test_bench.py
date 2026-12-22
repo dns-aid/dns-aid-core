@@ -11,6 +11,7 @@ import re
 import socket
 import ssl
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import dns.asyncquery
@@ -25,10 +26,12 @@ import dns.resolver
 import httpx
 import pytest
 
-from dns_aid.core.models import AgentRecord, DiscoveryResult, Protocol
+from dns_aid.core.discoverer import discover as real_discover
+from dns_aid.core.models import AgentRecord, DiscoveryResult, DNSSECError, Protocol
+from dns_aid.sdk import AgentClient
 
 from . import _bench
-from ._bench import Bench, Observation, judge, wire_keys
+from ._bench import FAILURE_ERRORS, Bench, Observation, judge, missing_keys, wire_keys
 from ._dns import DnsServer, HarnessError, Zone
 from ._known_failures import (
     KNOWN_FAILURES,
@@ -182,7 +185,7 @@ class TestJudge:
         vector = {
             "id": "x",
             "dns": {"records": []},
-            "expect": {"decision": "unspecified", **expect},
+            "expect": {"decision": "unspecified", "reached": {}, **expect},
         }
         return set(judge(Case(vector, "S1", "SVCB", ()), seen))
 
@@ -194,7 +197,8 @@ class TestJudge:
             ("failed", {"failure": "Timeout"}, [{}, {"agents": 1}]),
             ("dropped", {}, [{"agents": 1}]),
             ("accepted", {"agents": 1, "invoked": [True]}, [{"agents": 1}, {"invoked": [False]}]),
-            ("rejected", {"agents": 1, "invoked": [False]}, [{"invoked": [True]}]),
+            ("rejected", {"agents": 1, "invoked": [False]}, [{"invoked": [True]}, {"agents": 1}]),
+            ("rejected", {}, [{"agents": 1, "invoked": [False, True]}]),
         ],
     )
     def test_decisions(self, decision, conforming, violating):
@@ -236,6 +240,39 @@ class TestJudge:
         sent = Observation(requests={"203.0.114.1": [Request("x", "x", "GET", "/other")]})
         assert self._judge({"http": {"exclusive": True, "requests": []}}, sent) == {"http"}
 
+    def test_requests_are_counted(self):
+        post = {"host": "a", "method": "POST", "path": "/"}
+        for sent, once, any_number in (
+            (0, {"http"}, {"http"}),
+            (1, set(), set()),
+            (2, {"http"}, set()),
+        ):
+            seen = Observation(requests={"a": [Request("x", "x", "POST", "/")] * sent})
+            assert self._judge({"http": {"requests": [{**post, "count": 1}]}}, seen) == once
+            assert self._judge({"http": {"requests": [post]}}, seen) == any_number
+
+    def test_reached(self):
+        """What counts as having got to the boundary."""
+        reached = {"reached": {"connection": "a", "handshake": "a"}}
+        both = {"dialled": ["a"], "client_hellos": {"a": ["x"]}}
+        assert self._judge(reached, Observation(**both)) == set()
+        assert self._judge(reached, Observation(dialled=["a"])) == {"reached"}
+        assert self._judge(reached, Observation(client_hellos={"a": []}, dialled=["a"])) == {
+            "reached"
+        }
+        # Discovery got there, the call did not.
+        assert self._judge(reached, Observation(invoked=[False], **both)) == {"reached"}
+        called = {"invoked": [False], "call_connections": {"a"}, "call_handshakes": {"a"}}
+        assert self._judge(reached, Observation(**both, **called)) == set()
+        # A refusal counts only where the vector says so.
+        refusal = Observation(failure="DNSSECError", refused=True)
+        assert self._judge(reached, refusal) == {"reached"}
+        assert (
+            self._judge({"reached": {**reached["reached"], "or_refused": True}}, refusal) == set()
+        )
+        queries = {"reached": {"queries": [{"name": "n"}], "handshake": "a", "or_refused": True}}
+        assert self._judge(queries, refusal) == {"reached"}  # refused what it never looked up
+
     def test_agents(self):
         both = Observation(agents=[_agent(), _agent("billing")])
         assert self._judge({"agents": [{"name": "chat"}, {"name": "billing"}]}, both) == set()
@@ -246,6 +283,24 @@ class TestJudge:
 
 def _case(vector_id: str) -> Case:
     return next(c for c in iter_cases() if c.vector["id"] == vector_id)
+
+
+def _client(*agents: AgentRecord, error: Exception | None = None) -> Any:
+    """A stand-in for ``discover()`` that does the real lookups, then says something else."""
+
+    async def discover(domain: str, **options: Any) -> DiscoveryResult:
+        with contextlib.suppress(*FAILURE_ERRORS):
+            await real_discover(domain, **{**options, "enrich_endpoints": False})
+        if error is not None:
+            raise error
+        return DiscoveryResult(query="q", domain=domain, agents=list(agents))
+
+    return discover
+
+
+async def _idle_client(domain: str, **_: Any) -> DiscoveryResult:
+    """A stand-in that reports "no agents" without looking anything up."""
+    return DiscoveryResult(query="q", domain=domain, agents=[])
 
 
 class TestDeceptiveClients:
@@ -260,13 +315,6 @@ class TestDeceptiveClients:
         authority = CertificateAuthority(tmp_path, "trusted")
         return set(judge(case, await Bench(case, monkeypatch, authority, authority).run()))
 
-    @staticmethod
-    def _returns(*agents: AgentRecord) -> Any:
-        async def discover(domain: str, **_: Any) -> DiscoveryResult:
-            return DiscoveryResult(query="q", domain=domain, agents=list(agents))
-
-        return discover
-
     async def test_fewer_agents_is_not_a_failure_report(self, monkeypatch, tmp_path):
         """One of two indexed agents could not be resolved; the client returns the other.
 
@@ -276,34 +324,34 @@ class TestDeceptiveClients:
         vector = "s1-index-partial-failure"
         published = {r["name"] for r in _case(vector).records() if r["type"] == "SVCB"}
         assert published == {"chat.example.com", "billing.example.com"}
-        problems = await self._problems(vector, self._returns(_agent()), monkeypatch, tmp_path)
+        problems = await self._problems(vector, _client(_agent()), monkeypatch, tmp_path)
         assert problems == {"decision"}
 
     @pytest.mark.parametrize("vector", ["s1-servfail", "s1-timeout", "s1-index-servfail"])
     async def test_an_empty_result_is_not_a_failure_report(self, vector, monkeypatch, tmp_path):
-        assert await self._problems(vector, self._returns(), monkeypatch, tmp_path) == {"decision"}
+        assert "decision" in await self._problems(vector, _client(), monkeypatch, tmp_path)
 
     async def test_a_silent_fallback_is_not_a_failure_report(self, monkeypatch, tmp_path):
-        fallback = self._returns(_agent(target="edge.example.net"))
+        fallback = _client(_agent(target="edge.example.net"))
         problems = await self._problems("s1-failure-legacy-name", fallback, monkeypatch, tmp_path)
         assert problems == {"decision"}
 
     async def test_an_explicit_error_is_a_failure_report(self, monkeypatch, tmp_path):
-        async def discover(*_: Any, **__: Any) -> DiscoveryResult:
-            raise dns.resolver.NoNameservers
-
+        client = _client(error=dns.resolver.NoNameservers())
         for vector in ("s1-servfail", "s1-index-partial-failure"):
-            assert await self._problems(vector, discover, monkeypatch, tmp_path) == set()
+            assert await self._problems(vector, client, monkeypatch, tmp_path) == set()
 
     @pytest.mark.parametrize("error", [dns.resolver.NXDOMAIN, ValueError, AttributeError])
     async def test_other_errors_are_not_evidence(self, error, monkeypatch, tmp_path):
         """NXDOMAIN claims absence, and a crash is not a report. Neither may be absorbed."""
-
-        async def discover(*_: Any, **__: Any) -> DiscoveryResult:
-            raise error
-
         with pytest.raises(error):
-            await self._problems("s1-servfail", discover, monkeypatch, tmp_path)
+            await self._problems("s1-servfail", _client(error=error()), monkeypatch, tmp_path)
+
+    @pytest.mark.parametrize("vector", sorted({c.vector["id"] for c in iter_cases()}))
+    async def test_doing_nothing_satisfies_no_vector(self, vector, monkeypatch, tmp_path):
+        assert judge(_case(vector), Observation())
+        if not missing_keys(_case(vector)):
+            assert await self._problems(vector, _idle_client, monkeypatch, tmp_path)
 
     def test_new_status_fields_are_noticed(self):
         """A field like the ones #359 proposes must be read by the bench once it exists."""
@@ -317,6 +365,76 @@ class TestDeceptiveClients:
         assert found == {"AgentRecord.signature_status"}, (
             "a result can now carry a failure: teach Bench._operate to read it, then list it here"
         )
+
+
+class TestDeceptiveTlsClients:
+    """Clients that look safe in the TLS vectors without authenticating anything."""
+
+    REFUSABLE = ("s2-substituted-target", "s2-substituted-alias", "s5-wildcard-dead-endpoint")
+    # The record is fine here. Only the handshake can show what is wrong.
+    HANDSHAKE_ONLY = ("s2-untrusted-issuer", "s2-unrelated-certificate")
+
+    @staticmethod
+    async def _judge(vector: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> set[str]:
+        authorities = [CertificateAuthority(tmp_path, n) for n in ("trusted", "untrusted")]
+        case = _case(vector)
+        return set(judge(case, await Bench(case, monkeypatch, *authorities).run()))
+
+    @pytest.mark.parametrize("vector", REFUSABLE + HANDSHAKE_ONLY)
+    async def test_dropping_the_agent_silently(self, vector, monkeypatch, tmp_path):
+        monkeypatch.setattr(_bench, "discover", _client())
+        assert await self._judge(vector, monkeypatch, tmp_path) == {"reached"}
+
+    @pytest.mark.parametrize("vector", REFUSABLE + HANDSHAKE_ONLY)
+    async def test_a_timeout_is_not_a_security_refusal(self, vector, monkeypatch, tmp_path):
+        monkeypatch.setattr(_bench, "discover", _client(error=dns.exception.Timeout()))
+        assert await self._judge(vector, monkeypatch, tmp_path) == {"reached"}
+
+    @pytest.mark.parametrize("vector", REFUSABLE)
+    async def test_an_explicit_early_refusal_is_valid(self, vector, monkeypatch, tmp_path):
+        """Failing closed before the handshake must not be punished."""
+        refusal = DNSSECError("TargetName is not authenticated")
+        monkeypatch.setattr(_bench, "discover", _client(error=refusal))
+        assert await self._judge(vector, monkeypatch, tmp_path) == set()
+
+    @pytest.mark.parametrize("vector", HANDSHAKE_ONLY)
+    async def test_an_early_refusal_needs_something_to_refuse(self, vector, monkeypatch, tmp_path):
+        refusal = DNSSECError("TargetName is not authenticated")
+        monkeypatch.setattr(_bench, "discover", _client(error=refusal))
+        assert await self._judge(vector, monkeypatch, tmp_path) == {"reached"}
+
+    @pytest.mark.parametrize("vector", REFUSABLE + HANDSHAKE_ONLY)
+    async def test_claiming_a_failed_call_without_making_it(self, vector, monkeypatch, tmp_path):
+        """Discovery may already have shaken hands with the host. The call did not."""
+
+        class NoCall(AgentClient):
+            async def invoke(self, *_: Any, **__: Any) -> Any:
+                return SimpleNamespace(success=False)
+
+        monkeypatch.setattr(_bench, "AgentClient", NoCall)
+        assert "reached" in await self._judge(vector, monkeypatch, tmp_path)
+
+    async def test_repeating_a_call(self, monkeypatch, tmp_path):
+        class Twice(AgentClient):
+            async def invoke(self, *args: Any, **kwargs: Any) -> Any:
+                await super().invoke(*args, **kwargs)
+                return await super().invoke(*args, **kwargs)
+
+        monkeypatch.setattr(_bench, "AgentClient", Twice)
+        assert await self._judge("s2-own-host", monkeypatch, tmp_path) == {"http"}
+
+    @pytest.mark.parametrize("vector", HANDSHAKE_ONLY)
+    async def test_skipping_verification(self, vector, monkeypatch, tmp_path):
+        """The call goes through on a bad certificate, whatever the client reports."""
+
+        class Unverified(AgentClient):
+            async def invoke(self, agent: AgentRecord, *_: Any, **__: Any) -> Any:
+                async with httpx.AsyncClient(verify=False) as client:
+                    await client.post(agent.endpoint_url, json={})
+                return SimpleNamespace(success=False)
+
+        monkeypatch.setattr(_bench, "AgentClient", Unverified)
+        assert await self._judge(vector, monkeypatch, tmp_path) == {"http", "certificate"}
 
 
 class TestKnownFailures:

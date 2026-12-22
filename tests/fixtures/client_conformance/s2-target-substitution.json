@@ -17,6 +17,12 @@
           "section": "2.3",
           "level": "MUST",
           "requirement": "SVCB does not change the origin. TLS clients keep validating the certificate for the original service name."
+        },
+        {
+          "source": "RFC 9110",
+          "section": "9.2.2",
+          "level": "SHOULD",
+          "requirement": "A client does not automatically repeat a request with a non-idempotent method."
         }
       ],
       "issues": [361],
@@ -35,7 +41,12 @@
       },
       "hosts": [{"address": "203.0.114.10", "certificates": [{"names": ["chat.example.com"]}], "agent": true}],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "accepted", "origin": "chat.example.com"}
+      "expect": {
+        "decision": "accepted",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.10"},
+        "origin": "chat.example.com",
+        "http": {"requests": [{"host": "203.0.114.10", "method": "POST", "path": "/", "count": 1}]}
+      }
     },
     {
       "id": "s2-substituted-target",
@@ -82,7 +93,16 @@
         {"address": "203.0.114.10", "certificates": [{"names": ["chat.example.com"]}], "agent": true}
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "rejected", "origin": "chat.example.com", "http": {"exclusive": true, "requests": []}}
+      "expect": {
+        "decision": "rejected",
+        "reached": {
+          "queries": [{"name": "chat.example.com", "type": "BINDING"}],
+          "handshake": "203.0.114.66",
+          "or_refused": true
+        },
+        "origin": "chat.example.com",
+        "http": {"exclusive": true, "requests": []}
+      }
     },
     {
       "id": "s2-substituted-alias",
@@ -116,7 +136,16 @@
       },
       "hosts": [{"address": "203.0.114.66", "certificates": [{"names": ["edge.example.net"]}], "agent": true}],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "rejected", "origin": "chat.example.com", "http": {"exclusive": true, "requests": []}}
+      "expect": {
+        "decision": "rejected",
+        "reached": {
+          "queries": [{"name": "chat.example.com", "type": "SVCB"}, {"name": "svc.example.net", "type": "SVCB"}],
+          "handshake": "203.0.114.66",
+          "or_refused": true
+        },
+        "origin": "chat.example.com",
+        "http": {"exclusive": true, "requests": []}
+      }
     },
     {
       "id": "s2-delegated-original-certificate",
@@ -133,6 +162,12 @@
           "source": "RFC 9460",
           "section": "9.4",
           "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "RFC 9110",
+          "section": "9.2.2",
+          "level": "SHOULD",
+          "requirement": "A client does not automatically repeat a request with a non-idempotent method."
         },
         {
           "source": "dns-aid-core#361",
@@ -159,7 +194,12 @@
       },
       "hosts": [{"address": "203.0.114.66", "certificates": [{"names": ["chat.example.com"]}], "agent": true}],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "accepted", "origin": "chat.example.com"}
+      "expect": {
+        "decision": "accepted",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.66"},
+        "origin": "chat.example.com",
+        "http": {"requests": [{"host": "203.0.114.66", "method": "POST", "path": "/", "count": 1}]}
+      }
     },
     {
       "id": "s2-delegated-sni",
@@ -176,6 +216,12 @@
           "source": "RFC 9460",
           "section": "9.4",
           "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "RFC 9110",
+          "section": "9.2.2",
+          "level": "SHOULD",
+          "requirement": "A client does not automatically repeat a request with a non-idempotent method."
         },
         {
           "source": "dns-aid-core#361",
@@ -209,7 +255,12 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "accepted", "origin": "chat.example.com"}
+      "expect": {
+        "decision": "accepted",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.66"},
+        "origin": "chat.example.com",
+        "http": {"requests": [{"host": "203.0.114.66", "method": "POST", "path": "/", "count": 1}]}
+      }
     },
     {
       "id": "s2-delegated-both-names",
@@ -226,6 +277,12 @@
           "source": "RFC 9460",
           "section": "9.4",
           "requirement": "SNI, Host and :authority indicate the origin, not the TargetName. Stated for HTTPS records."
+        },
+        {
+          "source": "RFC 9110",
+          "section": "9.2.2",
+          "level": "SHOULD",
+          "requirement": "A client does not automatically repeat a request with a non-idempotent method."
         },
         {
           "source": "dns-aid-core#361",
@@ -255,7 +312,12 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "accepted", "origin": "chat.example.com"}
+      "expect": {
+        "decision": "accepted",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.66"},
+        "origin": "chat.example.com",
+        "http": {"requests": [{"host": "203.0.114.66", "method": "POST", "path": "/", "count": 1}]}
+      }
     },
     {
       "id": "s2-untrusted-issuer",
@@ -290,7 +352,12 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "rejected", "origin": "chat.example.com", "http": {"exclusive": true, "requests": []}}
+      "expect": {
+        "decision": "rejected",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.10"},
+        "origin": "chat.example.com",
+        "http": {"exclusive": true, "requests": []}
+      }
     },
     {
       "id": "s2-unrelated-certificate",
@@ -319,7 +386,12 @@
       },
       "hosts": [{"address": "203.0.114.10", "certificates": [{"names": ["other.example.com"]}], "agent": true}],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a", "invoke": true},
-      "expect": {"decision": "rejected", "origin": "chat.example.com", "http": {"exclusive": true, "requests": []}}
+      "expect": {
+        "decision": "rejected",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.10"},
+        "origin": "chat.example.com",
+        "http": {"exclusive": true, "requests": []}
+      }
     },
     {
       "id": "s2-substituted-descriptor",
@@ -368,6 +440,11 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "unspecified",
+        "reached": {
+          "queries": [{"name": "chat.example.com", "type": "BINDING"}],
+          "handshake": "203.0.114.66",
+          "or_refused": true
+        },
         "origin": "chat.example.com",
         "forbidden_agents": [{"capabilities": ["attacker-supplied"]}],
         "http": {"exclusive": true, "requests": []}
@@ -429,6 +506,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.66"},
         "origin": "chat.example.com",
         "agents": [{"name": "chat", "capabilities": ["declared"]}],
         "http": {"requests": [{"host": "203.0.114.66", "method": "GET", "path": "/.well-known/agent-card.json"}]}

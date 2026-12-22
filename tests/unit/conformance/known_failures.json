@@ -7,7 +7,9 @@
     "lookups": [],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-index-partial-failure": {
     "failure": null,
@@ -24,7 +26,9 @@
     "lookups": ["chat.example.com"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-index-servfail": {
     "failure": null,
@@ -49,7 +53,9 @@
     "lookups": ["chat.example.com"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-protected-resolver-reported-bogus": {
     "failure": null,
@@ -58,8 +64,10 @@
     "queries": ["chat.example.com SVCB"],
     "lookups": [],
     "dialled": [],
-    "client_hellos": [],
-    "requests": []
+    "client_hellos": ["resolver None"],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-protected-servfail": {
     "failure": null,
@@ -68,8 +76,10 @@
     "queries": ["chat.example.com SVCB"],
     "lookups": [],
     "dialled": [],
-    "client_hellos": [],
-    "requests": []
+    "client_hellos": ["resolver None"],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-protected-timeout": {
     "failure": null,
@@ -78,8 +88,10 @@
     "queries": ["chat.example.com SVCB"],
     "lookups": [],
     "dialled": [],
-    "client_hellos": [],
-    "requests": []
+    "client_hellos": ["resolver None"],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-protected-untrusted-resolver": {
     "failure": null,
@@ -88,8 +100,10 @@
     "queries": [],
     "lookups": [],
     "dialled": [],
-    "client_hellos": [],
-    "requests": []
+    "client_hellos": ["resolver None"],
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-resolver-reported-bogus": {
     "failure": null,
@@ -99,7 +113,9 @@
     "lookups": [],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-servfail-HTTPS": {
     "failure": null,
@@ -109,7 +125,9 @@
     "lookups": [],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-servfail-SVCB": {
     "failure": null,
@@ -119,7 +137,9 @@
     "lookups": [],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s1-timeout": {
     "failure": null,
@@ -129,7 +149,9 @@
     "lookups": [],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s2-delegated-both-names-HTTPS": {
     "failure": null,
@@ -145,7 +167,9 @@
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
-    ]
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
   },
   "s2-delegated-both-names-SVCB": {
     "failure": null,
@@ -161,7 +185,9 @@
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
-    ]
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
   },
   "s2-delegated-descriptor": {
     "failure": null,
@@ -173,7 +199,9 @@
     "lookups": ["edge.example.net"],
     "dialled": ["203.0.114.66"],
     "client_hellos": ["203.0.114.66 edge.example.net"],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s2-delegated-original-certificate-HTTPS": {
     "failure": null,
@@ -185,7 +213,9 @@
     "lookups": ["edge.example.net"],
     "dialled": ["203.0.114.66"],
     "client_hellos": ["203.0.114.66 edge.example.net"],
-    "requests": []
+    "requests": [],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
   },
   "s2-delegated-original-certificate-SVCB": {
     "failure": null,
@@ -197,7 +227,9 @@
     "lookups": ["edge.example.net"],
     "dialled": ["203.0.114.66"],
     "client_hellos": ["203.0.114.66 edge.example.net"],
-    "requests": []
+    "requests": [],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
   },
   "s2-delegated-sni-HTTPS": {
     "failure": null,
@@ -213,7 +245,9 @@
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
-    ]
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
   },
   "s2-delegated-sni-SVCB": {
     "failure": null,
@@ -229,7 +263,9 @@
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
-    ]
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
   },
   "s2-substituted-alias": {
     "failure": null,
@@ -245,7 +281,9 @@
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
-    ]
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
   },
   "s2-substituted-descriptor": {
     "failure": null,
@@ -257,7 +295,9 @@
     "lookups": ["edge.example.net"],
     "dialled": ["203.0.114.66"],
     "client_hellos": ["203.0.114.66 edge.example.net"],
-    "requests": ["203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json"]
+    "requests": ["203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json"],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s2-substituted-target-HTTPS": {
     "failure": null,
@@ -273,7 +313,9 @@
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
-    ]
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
   },
   "s2-substituted-target-SVCB": {
     "failure": null,
@@ -289,7 +331,9 @@
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent-card.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net GET /.well-known/agent.json",
       "203.0.114.66 sni=edge.example.net host=edge.example.net POST /"
-    ]
+    ],
+    "call_connections": ["203.0.114.66"],
+    "call_handshakes": ["203.0.114.66"]
   },
   "s3-unknown-a2a-HTTPS": {
     "failure": null,
@@ -301,7 +345,9 @@
     "lookups": ["chat.example.com"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s3-unknown-a2a-SVCB": {
     "failure": null,
@@ -313,7 +359,9 @@
     "lookups": ["chat.example.com"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s3-unknown-indexed": {
     "failure": null,
@@ -325,7 +373,9 @@
     "lookups": ["chat.example.com"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s3-unknown-lookalike": {
     "failure": null,
@@ -337,7 +387,9 @@
     "lookups": ["chat.example.com"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s3-unknown-mcp-HTTPS": {
     "failure": null,
@@ -349,7 +401,9 @@
     "lookups": ["chat.example.com"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s3-unknown-mcp-SVCB": {
     "failure": null,
@@ -361,7 +415,9 @@
     "lookups": ["chat.example.com"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s3-unknown-not-a-stand-in-order01": {
     "failure": null,
@@ -373,7 +429,9 @@
     "lookups": ["edge.example.net"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s3-unknown-not-a-stand-in-order10": {
     "failure": null,
@@ -385,7 +443,9 @@
     "lookups": ["edge.example.net"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s4-pinned-descriptor-unreachable": {
     "failure": null,
@@ -395,9 +455,11 @@
     "invoked": [],
     "queries": ["chat.example.com SVCB", "chat.example.com TXT"],
     "lookups": ["cap.example.com", "chat.example.com"],
-    "dialled": [],
+    "dialled": ["203.0.114.20"],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s4-txt-after-servfail-HTTPS": {
     "failure": null,
@@ -407,7 +469,9 @@
     "lookups": [],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s4-txt-after-servfail-SVCB": {
     "failure": null,
@@ -417,7 +481,9 @@
     "lookups": [],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s4-txt-after-timeout": {
     "failure": null,
@@ -427,7 +493,9 @@
     "lookups": [],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s5-common-name-no-index": {
     "failure": null,
@@ -452,7 +520,9 @@
     "lookups": ["edge.example.net"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s5-wildcard-no-index-HTTPS": {
     "failure": null,
@@ -505,7 +575,9 @@
     "lookups": ["edge.example.net"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s5-wildcard-no-index-SVCB": {
     "failure": null,
@@ -548,7 +620,9 @@
     "lookups": ["edge.example.net"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-empty": {
     "failure": null,
@@ -563,7 +637,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-encoded-traversal": {
     "failure": null,
@@ -578,7 +654,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-index-empty": {
     "failure": null,
@@ -588,7 +666,9 @@
     "lookups": ["_index._aiagents.example.com", "example.com", "index.aiagents.example.com", "index.example.com"],
     "dialled": ["203.0.114.20"],
     "client_hellos": ["203.0.114.20 index.example.com"],
-    "requests": ["203.0.114.20 sni=index.example.com host=index.example.com GET /.well-known/ai-catalog.json"]
+    "requests": ["203.0.114.20 sni=index.example.com host=index.example.com GET /.well-known/ai-catalog.json"],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-leading-slash-entry": {
     "failure": null,
@@ -600,7 +680,9 @@
     "lookups": ["chat.example.com"],
     "dialled": ["203.0.114.10"],
     "client_hellos": ["203.0.114.10 chat.example.com"],
-    "requests": ["203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json"]
+    "requests": ["203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json"],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-list-with-bad-entry": {
     "failure": null,
@@ -612,7 +694,9 @@
     "lookups": ["chat.example.com"],
     "dialled": ["203.0.114.10"],
     "client_hellos": ["203.0.114.10 chat.example.com"],
-    "requests": ["203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json"]
+    "requests": ["203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json"],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-malformed-beside-valid-order01": {
     "failure": null,
@@ -624,7 +708,9 @@
     "lookups": ["edge.example.net"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-malformed-beside-valid-order10": {
     "failure": null,
@@ -636,7 +722,9 @@
     "lookups": ["edge.example.net"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-malformed-rrset-order01": {
     "failure": null,
@@ -648,7 +736,9 @@
     "lookups": ["edge.example.net"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-malformed-rrset-order10": {
     "failure": null,
@@ -660,7 +750,9 @@
     "lookups": ["edge.example.net"],
     "dialled": [],
     "client_hellos": [],
-    "requests": []
+    "requests": [],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-nested-suffix": {
     "failure": null,
@@ -675,7 +767,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-plain-string-traversal": {
     "failure": null,
@@ -690,7 +784,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-query": {
     "failure": null,
@@ -705,7 +801,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-trailing-octet": {
     "failure": null,
@@ -720,7 +818,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-traversal-HTTPS": {
     "failure": null,
@@ -735,7 +835,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-traversal-SVCB": {
     "failure": null,
@@ -750,7 +852,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-truncated-entry": {
     "failure": null,
@@ -765,7 +869,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-undecodable-HTTPS": {
     "failure": null,
@@ -780,7 +886,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-undecodable-SVCB": {
     "failure": null,
@@ -795,7 +903,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-undecodable-entry": {
     "failure": null,
@@ -810,7 +920,9 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   },
   "s6-zero-length-entry": {
     "failure": null,
@@ -825,6 +937,8 @@
     "requests": [
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent-card.json",
       "203.0.114.10 sni=chat.example.com host=chat.example.com GET /.well-known/agent.json"
-    ]
+    ],
+    "call_connections": [],
+    "call_handshakes": []
   }
 }

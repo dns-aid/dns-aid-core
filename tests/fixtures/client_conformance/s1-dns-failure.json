@@ -28,6 +28,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443}]
       }
     },
@@ -49,7 +50,7 @@
       "issues": [359],
       "dns": {"records": [{"name": "example.com", "type": "A", "address": "203.0.114.10"}]},
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "absent", "agents": []}
+      "expect": {"decision": "absent", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}, "agents": []}
     },
     {
       "id": "s1-nodata",
@@ -69,7 +70,7 @@
       "issues": [359],
       "dns": {"records": [{"name": "chat.example.com", "type": "A", "address": "203.0.114.10"}]},
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "absent", "agents": []}
+      "expect": {"decision": "absent", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}, "agents": []}
     },
     {
       "id": "s1-absence-legacy-name",
@@ -98,6 +99,9 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {
+          "queries": [{"name": "chat.example.com", "type": "SVCB"}, {"name": "_chat._a2a._agents.example.com", "type": "SVCB"}]
+        },
         "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443}],
         "fallback": {"policy": "required", "queries": [{"name": "_chat._a2a._agents.example.com", "type": "SVCB"}]}
       }
@@ -125,7 +129,7 @@
         "outcomes": [{"name": "chat.example.com", "type": "BINDING", "result": "SERVFAIL"}]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "failed", "agents": []}
+      "expect": {"decision": "failed", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}, "agents": []}
     },
     {
       "id": "s1-resolver-reported-bogus",
@@ -151,7 +155,7 @@
         "outcomes": [{"name": "chat.example.com", "type": "BINDING", "result": "SERVFAIL", "ede": 6}]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "failed", "agents": []}
+      "expect": {"decision": "failed", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}, "agents": []}
     },
     {
       "id": "s1-timeout",
@@ -175,7 +179,7 @@
         "outcomes": [{"name": "chat.example.com", "type": "BINDING", "result": "TIMEOUT"}]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "failed", "agents": []}
+      "expect": {"decision": "failed", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}, "agents": []}
     },
     {
       "id": "s1-failure-legacy-name",
@@ -212,6 +216,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "failed",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "fallback": {"policy": "permitted", "queries": [{"name": "_chat._a2a._agents.example.com", "type": "SVCB"}]}
       }
     },
@@ -236,6 +241,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443}]
       }
     },
@@ -272,6 +278,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "failed",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [],
         "fallback": {
           "policy": "forbidden",
@@ -318,6 +325,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "failed",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [],
         "fallback": {
           "policy": "forbidden",
@@ -362,6 +370,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "failed",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [],
         "fallback": {
           "policy": "forbidden",
@@ -409,7 +418,7 @@
       },
       "trust": {"resolver_transport": "doh", "resolver_issuer": "untrusted"},
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "failed", "agents": [], "allowed_query_names": []}
+      "expect": {"decision": "failed", "reached": {"handshake": "resolver"}, "agents": [], "allowed_query_names": []}
     },
     {
       "id": "s1-index-servfail",
@@ -442,7 +451,12 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com"},
-      "expect": {"decision": "failed", "agents": [], "allowed_query_names": ["_index._agents.example.com"]}
+      "expect": {
+        "decision": "failed",
+        "reached": {"queries": [{"name": "_index._agents.example.com"}]},
+        "agents": [],
+        "allowed_query_names": ["_index._agents.example.com"]
+      }
     },
     {
       "id": "s1-index-partial-failure",
@@ -477,7 +491,17 @@
         "outcomes": [{"name": "billing.example.com", "type": "SVCB", "result": "SERVFAIL"}]
       },
       "operation": {"type": "discover", "domain": "example.com"},
-      "expect": {"decision": "failed", "forbidden_agents": [{"name": "billing"}]}
+      "expect": {
+        "decision": "failed",
+        "reached": {
+          "queries": [
+            {"name": "_index._agents.example.com"},
+            {"name": "chat.example.com", "type": "BINDING"},
+            {"name": "billing.example.com", "type": "BINDING"}
+          ]
+        },
+        "forbidden_agents": [{"name": "billing"}]
+      }
     },
     {
       "id": "s1-dnssec-required-ad-set",
@@ -507,7 +531,11 @@
       },
       "trust": {"require_dnssec": true},
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "found", "agents": [{"name": "chat", "target": "chat.example.com", "verified": true}]}
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "target": "chat.example.com", "verified": true}]
+      }
     },
     {
       "id": "s1-dnssec-required-ad-clear",
@@ -536,7 +564,7 @@
       },
       "trust": {"require_dnssec": true},
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "failed", "agents": []}
+      "expect": {"decision": "failed", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}, "agents": []}
     }
   ]
 }

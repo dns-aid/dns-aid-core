@@ -547,6 +547,10 @@
                         },
                         "path": {
                           "type": "string"
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 1
                         }
                       },
                       "required": [
@@ -571,12 +575,164 @@
                 "type": "string",
                 "pattern": "^[a-z0-9_*.-]+$",
                 "description": "Lower case, no trailing dot."
+              },
+              "reached": {
+                "type": "object",
+                "description": "Evidence that the client got to the boundary under test.",
+                "properties": {
+                  "queries": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9_*.-]+$",
+                          "description": "Lower case, no trailing dot."
+                        },
+                        "type": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1
+                  },
+                  "connection": {
+                    "type": "string",
+                    "format": "ipv4"
+                  },
+                  "handshake": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "ipv4"
+                      },
+                      {
+                        "const": "resolver"
+                      }
+                    ]
+                  },
+                  "or_refused": {
+                    "const": true
+                  }
+                },
+                "additionalProperties": false,
+                "anyOf": [
+                  {
+                    "required": [
+                      "queries"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "handshake"
+                    ]
+                  }
+                ],
+                "dependentSchemas": {
+                  "or_refused": {
+                    "required": [
+                      "queries"
+                    ],
+                    "anyOf": [
+                      {
+                        "required": [
+                          "connection"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "handshake"
+                        ]
+                      }
+                    ]
+                  }
+                }
               }
             },
             "required": [
-              "decision"
+              "decision",
+              "reached"
             ],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "decision": {
+                      "enum": [
+                        "accepted",
+                        "rejected"
+                      ]
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "reached": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "connection"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "handshake"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "origin"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "reached": {
+                      "required": [
+                        "handshake"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "decision": {
+                      "const": "accepted"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "http"
+                  ],
+                  "properties": {
+                    "http": {
+                      "required": [
+                        "requests"
+                      ],
+                      "properties": {
+                        "requests": {
+                          "minItems": 1
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
           },
           "disputed": {
             "type": "object",

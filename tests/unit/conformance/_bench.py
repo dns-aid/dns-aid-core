@@ -15,6 +15,7 @@ run unmodified. Only the edges of the process are replaced:
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -42,6 +43,11 @@ FAILURE_ERRORS: tuple[type[Exception], ...] = (
     dns.exception.Timeout,
 )
 
+# The ones that say "I looked at this and will not use it". Only these can stand
+# in for a connection. A timeout cannot, and neither can InvocationStatus.REFUSED,
+# which this client also uses for an ordinary ConnectError.
+SECURITY_REFUSALS: tuple[type[Exception], ...] = (DNSSECError,)
+
 
 @dataclass
 class Observation:
@@ -55,12 +61,17 @@ class Observation:
 
     agents: list[AgentRecord] = field(default_factory=list)
     failure: str | None = None
+    refused: bool = False  # ``failure`` is one of SECURITY_REFUSALS
     invoked: list[bool] = field(default_factory=list)
     queries: list[tuple[str, str]] = field(default_factory=list)
     lookups: list[str] = field(default_factory=list)
     dialled: list[str] = field(default_factory=list)
     client_hellos: dict[str, list[str | None]] = field(default_factory=dict)
     requests: dict[str, list[Request]] = field(default_factory=dict)
+    # Addresses the calls themselves got to. ``dialled`` and ``client_hellos``
+    # also cover discovery, which may contact the same host for a descriptor.
+    call_connections: set[str] = field(default_factory=set)
+    call_handshakes: set[str] = field(default_factory=set)
 
     def fingerprint(self) -> dict[str, Any]:
         """The whole observation in comparable form.
@@ -83,6 +94,8 @@ class Observation:
                 for address, requests in self.requests.items()
                 for r in requests
             ),
+            "call_connections": sorted(self.call_connections),
+            "call_handshakes": sorted(self.call_handshakes),
         }
 
 
@@ -162,18 +175,18 @@ class Bench:
                     o["result"] == "TIMEOUT" for o in outcomes
                 ):
                     _shorten_waits(patch)
-                await self._operate(nameserver, seen)
+                await self._operate(nameserver, hosts, seen)
         finally:
             dns_server.stop()
             for server in servers:
                 await server.stop()
         errors = dns_server.errors + [e for s in servers for e in s.errors]
-        if doh and not doh.client_hellos:
-            errors.append("the client never contacted its DNS over HTTPS resolver")
         if errors or escapes:
             raise HarnessError(f"left the vector: {escapes}; server errors: {errors}")
         seen.queries = dns_server.queries
         seen.client_hellos = {address: s.client_hellos for address, s in hosts.items()}
+        if doh:
+            seen.client_hellos["resolver"] = doh.client_hellos
         seen.requests = {address: s.requests for address, s in hosts.items()}
         return seen
 
@@ -196,7 +209,9 @@ class Bench:
             agent=host.get("agent", False),
         )
 
-    async def _operate(self, nameserver: str, seen: Observation) -> None:
+    async def _operate(
+        self, nameserver: str, hosts: Mapping[str, HttpsServer], seen: Observation
+    ) -> None:
         operation = self.case.vector["operation"]
         trust = self.case.vector.get("trust", {})
         try:
@@ -211,12 +226,19 @@ class Bench:
             )
         except FAILURE_ERRORS as exc:
             seen.failure = type(exc).__name__
+            seen.refused = isinstance(exc, SECURITY_REFUSALS)
             return
         seen.agents = result.agents
         if operation.get("invoke"):
+            dialled = len(seen.dialled)
+            hellos = {address: len(s.client_hellos) for address, s in hosts.items()}
             async with AgentClient(SDKConfig(timeout_seconds=5.0)) as client:
                 for agent in result.agents:
                     seen.invoked.append((await client.invoke(agent)).success)
+            seen.call_connections = set(seen.dialled[dialled:])
+            seen.call_handshakes = {
+                address for address, s in hosts.items() if len(s.client_hellos) > hellos[address]
+            }
 
 
 def _shorten_waits(patch: pytest.MonkeyPatch) -> None:
@@ -259,7 +281,9 @@ def _decision_error(expected: str, seen: Observation) -> str | None:
         "failed": seen.failure is not None,
         "dropped": not seen.agents,
         "accepted": bool(seen.invoked) and all(seen.invoked),
-        "rejected": not any(seen.invoked),
+        # Nothing to call, or every call failed. An agent that was returned and
+        # never called is neither. ``reached`` rules out not having tried.
+        "rejected": not any(seen.invoked) and bool(seen.invoked) == bool(seen.agents),
         "unspecified": True,
     }[expected]
     if satisfied:
@@ -285,6 +309,59 @@ def _origin_errors(origin: str, seen: Observation) -> dict[str, str]:
     return problems
 
 
+def _reached_error(case: Case, seen: Observation) -> str | None:
+    """Did the client get to the boundary, or explicitly refuse the record before it?"""
+    reached = case.vector["expect"]["reached"]
+    missing = [
+        f"query {name} {rdtype or ''}".rstrip()
+        for name, rdtype in case.reached_queries()
+        if not any(n == name and rdtype in (None, t) for n, t in seen.queries)
+    ]
+    if not (reached.get("or_refused") and seen.refused):
+        # If an agent was called, the call has to get there, not just discovery.
+        connections = seen.call_connections if seen.invoked else set(seen.dialled)
+        handshakes = (
+            seen.call_handshakes
+            if seen.invoked
+            else {address for address, hellos in seen.client_hellos.items() if hellos}
+        )
+        if "connection" in reached and reached["connection"] not in connections:
+            missing.append(f"connection to {reached['connection']}")
+        if "handshake" in reached and reached["handshake"] not in handshakes:
+            missing.append(f"TLS handshake with {reached['handshake']}")
+    return f"the client never got to: {', '.join(missing)}" if missing else None
+
+
+def _certificate_errors(case: Case, origin: str, seen: Observation) -> list[str]:
+    """Requests sent over a session whose certificate does not authenticate the origin."""
+    bad = []
+    for host in case.vector.get("hosts", []):
+        for request in seen.requests.get(host["address"], []):
+            served = next(
+                (c for c in host["certificates"] if request.sni in c["names"]),
+                host["certificates"][0],
+            )
+            if origin not in served["names"] or served.get("issuer") == "untrusted":
+                bad.append(f"{request.method} {request.path} to {host['address']}")
+    return bad
+
+
+def _http_errors(http: Mapping[str, Any], seen: Observation) -> list[str]:
+    """Compare requests by number, so a repeated one is not lost."""
+    sent = Counter((h, r.method, r.path) for h, rs in seen.requests.items() for r in rs)
+    listed = {(r["host"], r["method"], r["path"]): r.get("count") for r in http.get("requests", [])}
+    errors = [
+        f"{' '.join(key)} arrived {sent[key]} times, expected {count or 'at least 1'}"
+        for key, count in listed.items()
+        if (sent[key] != count if count else not sent[key])
+    ]
+    if http.get("exclusive"):
+        errors += [f"unexpected {n}x {' '.join(k)}" for k, n in sent.items() if k not in listed]
+    if not http.get("connections_allowed", True) and seen.dialled:
+        errors.append(f"connections opened to {sorted(set(seen.dialled))}")
+    return errors
+
+
 def judge(case: Case, seen: Observation) -> dict[str, str]:
     """Violated checks by name, empty when the client conforms."""
     expect = case.vector["expect"]
@@ -293,6 +370,10 @@ def judge(case: Case, seen: Observation) -> dict[str, str]:
     decision = _decision_error(expect["decision"], seen)
     if decision:
         problems["decision"] = decision
+
+    unreached = _reached_error(case, seen)
+    if unreached:
+        problems["reached"] = unreached
 
     fields = [_agent_fields(a) for a in seen.agents]
     if "agents" in expect:
@@ -320,19 +401,13 @@ def judge(case: Case, seen: Observation) -> dict[str, str]:
         if stray:
             problems["dns"] = f"queried names nobody supplied: {stray}"
 
-    http = expect.get("http", {})
-    sent = {(h, r.method, r.path) for h, requests in seen.requests.items() for r in requests}
-    listed = {(r["host"], r["method"], r["path"]) for r in http.get("requests", [])}
-    complaints = []
-    if http.get("exclusive") and sent - listed:
-        complaints.append(f"unexpected requests {sorted(sent - listed)}")
-    if listed - sent:
-        complaints.append(f"missing requests {sorted(listed - sent)}")
-    if not http.get("connections_allowed", True) and seen.dialled:
-        complaints.append(f"connections opened to {sorted(set(seen.dialled))}")
-    if complaints:
-        problems["http"] = "; ".join(complaints)
+    http = _http_errors(expect.get("http", {}), seen)
+    if http:
+        problems["http"] = "; ".join(http)
 
     if "origin" in expect:
         problems.update(_origin_errors(expect["origin"], seen))
+        certificate = _certificate_errors(case, expect["origin"], seen)
+        if certificate:
+            problems["certificate"] = f"sent without authenticating the origin: {certificate}"
     return problems

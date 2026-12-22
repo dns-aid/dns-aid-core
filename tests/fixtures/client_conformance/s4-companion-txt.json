@@ -37,6 +37,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443, "capabilities": []}]
       }
     },
@@ -62,7 +63,12 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "absent", "agents": [], "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "absent",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [],
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s4-capabilities-only",
@@ -86,7 +92,12 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "absent", "agents": [], "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "absent",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [],
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s4-legacy-endpoint-only",
@@ -111,7 +122,12 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "absent", "agents": [], "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "absent",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [],
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s4-indexed-companion-only",
@@ -136,7 +152,12 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com"},
-      "expect": {"decision": "absent", "agents": [], "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "absent",
+        "reached": {"queries": [{"name": "_index._agents.example.com"}, {"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [],
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s4-txt-after-servfail",
@@ -174,6 +195,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "failed",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [],
         "fallback": {"policy": "forbidden", "queries": [{"name": "chat.example.com", "type": "TXT"}]},
         "http": {"exclusive": true, "requests": [], "connections_allowed": false}
@@ -214,6 +236,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "failed",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [],
         "fallback": {"policy": "forbidden", "queries": [{"name": "chat.example.com", "type": "TXT"}]},
         "http": {"exclusive": true, "requests": [], "connections_allowed": false}
@@ -250,6 +273,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com", "port": 443}]
       }
     },
@@ -279,7 +303,7 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
-      "expect": {"decision": "absent", "agents": []}
+      "expect": {"decision": "absent", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}, "agents": []}
     },
     {
       "id": "s4-pinned-descriptor",
@@ -317,7 +341,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "found", "agents": [{"name": "chat", "capabilities": ["declared"]}]}
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "handshake": "203.0.114.20"},
+        "agents": [{"name": "chat", "capabilities": ["declared"]}]
+      }
     },
     {
       "id": "s4-pinned-descriptor-unreachable",
@@ -340,11 +368,17 @@
             "agent_protocol": "a2a",
             "params": {"cap": "https://cap.example.com/cap.json", "cap-sha256": "PsrS1w0KtamAk0vOjROxfSEiyGgzFkJIJFBadGhsr6M"}
           },
+          {"name": "cap.example.com", "type": "A", "address": "203.0.114.20"},
           {"name": "chat.example.com", "type": "TXT", "strings": ["capabilities=from-txt"]}
         ]
       },
+      "unreachable": ["203.0.114.20"],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "unspecified", "forbidden_agents": [{"capabilities": ["from-txt"]}]}
+      "expect": {
+        "decision": "unspecified",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}], "connection": "203.0.114.20"},
+        "forbidden_agents": [{"capabilities": ["from-txt"]}]
+      }
     }
   ]
 }

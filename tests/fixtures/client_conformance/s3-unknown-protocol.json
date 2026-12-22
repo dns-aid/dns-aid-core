@@ -29,7 +29,11 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
-      "expect": {"decision": "found", "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]}
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]
+      }
     },
     {
       "id": "s3-known-legacy-alpn",
@@ -50,7 +54,11 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
-      "expect": {"decision": "found", "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]}
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]
+      }
     },
     {
       "id": "s3-known-other",
@@ -71,7 +79,7 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
-      "expect": {"decision": "absent", "agents": []}
+      "expect": {"decision": "absent", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}, "agents": []}
     },
     {
       "id": "s3-unknown-mcp",
@@ -94,7 +102,7 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
-      "expect": {"decision": "dropped"}
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
     },
     {
       "id": "s3-unknown-a2a",
@@ -117,7 +125,7 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped"}
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
     },
     {
       "id": "s3-unknown-lookalike",
@@ -139,7 +147,7 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
-      "expect": {"decision": "dropped"}
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
     },
     {
       "id": "s3-unknown-indexed",
@@ -164,6 +172,7 @@
       "operation": {"type": "discover", "domain": "example.com"},
       "expect": {
         "decision": "unspecified",
+        "reached": {"queries": [{"name": "_index._agents.example.com"}, {"name": "chat.example.com", "type": "BINDING"}]},
         "forbidden_agents": [{"protocol": "mcp"}, {"protocol": "a2a"}, {"protocol": "https"}]
       }
     },
@@ -194,7 +203,11 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
-      "expect": {"decision": "found", "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]}
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]
+      }
     },
     {
       "id": "s3-unknown-not-a-stand-in",
@@ -224,7 +237,7 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped"}
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
     },
     {
       "id": "s3-legacy-unknown-bap-known-alpn",
@@ -246,7 +259,11 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "found", "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com"}]}
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "a2a", "target": "chat.example.com"}]
+      }
     },
     {
       "id": "s3-proto-known",
@@ -276,7 +293,11 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
-      "expect": {"decision": "found", "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]}
+      "expect": {
+        "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "agents": [{"name": "chat", "protocol": "mcp", "target": "chat.example.com"}]
+      }
     },
     {
       "id": "s3-proto-unknown",
@@ -306,7 +327,7 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "mcp"},
-      "expect": {"decision": "dropped"}
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
     },
     {
       "id": "s3-proto-unknown-known-alpn",
@@ -335,7 +356,7 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped"}
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
     }
   ]
 }

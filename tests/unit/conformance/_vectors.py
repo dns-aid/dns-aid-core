@@ -62,6 +62,13 @@ class Case:
             for o in self.vector["dns"].get("outcomes", [])
         ]
 
+    def reached_queries(self) -> list[tuple[str, str | None]]:
+        """``(name, type)`` of each query that must be seen; type ``None`` is any."""
+        return [
+            (q["name"], self.binding if q.get("type") == BINDING else q.get("type"))
+            for q in self.vector["expect"]["reached"].get("queries", [])
+        ]
+
 
 def schema_validator() -> jsonschema.Draft202012Validator:
     """The validator for ``schema.json``, which is itself checked first."""

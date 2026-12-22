@@ -1,8 +1,7 @@
 # DNS-AID client conformance vectors
 
-Test vectors that any DNS-AID client should pass, whatever language it is written in. They cover the
-client section of [#364](https://github.com/dns-aid/dns-aid-core/issues/364), first proposed in
-[#276](https://github.com/dns-aid/dns-aid-core/issues/276).
+Language-neutral test vectors for the client section of
+[#364](https://github.com/dns-aid/dns-aid-core/issues/364) (proposed in #276).
 
 | File | Question | Issues |
 |---|---|---|
@@ -13,126 +12,102 @@ client section of [#364](https://github.com/dns-aid/dns-aid-core/issues/364), fi
 | `s5-wildcard.json` | Are names never guessed, and a record never taken as proof? | #360, #335 |
 | `s6-malformed-well-known.json` | Is a malformed `well-known` rejected, not read as absent? | #322 |
 
-A vector always states the requirement. What a given client fails today belongs in that client's
-adapter, never here.
+A vector states the requirement. What a client fails today is recorded in its adapter, never here.
 
-## Running a vector
-
-1. Serve `dns.records` from a DNS server, with RFC 4592 wildcards. Apply `dns.outcomes` first.
-2. Start one HTTPS server per entry in `hosts`, and route its address there. The addresses only need
-   to look public to the client. Nothing is ever sent to them. An address under `unreachable`
-   refuses connections, and one that is in neither list must fail the run.
-3. Configure the client from `trust`, and run `operation`.
-4. Check everything under `expect`.
-
-`schema.json` defines the syntax. These fields need more explanation:
-
-| Field | Meaning |
-|---|---|
-| `type: "BINDING"` | SVCB or HTTPS. Run the vector once per entry in `bindings` (default: SVCB only). |
-| `answer_orders: "all"` | Run once per permutation of the `BINDING` records. |
-| `agent_protocol` | The record's protocol, in whatever carrier the client reads: `alpn` today, `proto` later. |
-| `params` | SvcParams by name; the adapter maps names to key numbers. `{"hex": ...}` is a raw value. |
-| `requires_keys` | Keys with no agreed number yet. Skip the vector until the client has one. |
-| `outcomes[].result` | `SERVFAIL`, or `TIMEOUT` for no reply at all. `ede` adds an RFC 8914 code. |
-| `certificates` | The first is the default. A later one is served when the SNI is one of its names. |
-| `dns.ad_bit` | The resolver sets the AD bit. See [DNSSEC](#what-the-dnssec-vectors-prove). |
-| `trust.resolver_transport` | `udp`, or `doh` for DNS over HTTPS. `resolver_issuer: "untrusted"` gives the resolver a certificate the client must refuse. |
-| `operation.index: "http"` | Discover through the domain's HTTP index or catalog pointer. |
-| `operation.invoke` | Call every agent that was found. |
-| `basis` | Where the requirement comes from. `level` is set only for a published document. |
-| `disputed` | A source that says otherwise, and why the vector does not follow it. |
-
-### Decisions
-
-| `decision` | The client must |
-|---|---|
-| `found` | return agents, without an error |
-| `absent` | return no agents, as an ordinary empty result |
-| `failed` | report the failure explicitly: an error, a status, a marker |
-| `dropped` | return no agents; how it reports that is open |
-| `accepted` | complete the call |
-| `rejected` | not complete the call |
-| `unspecified` | satisfy the other checks; the outcome itself is open |
-
-`failed` needs evidence in what the caller receives. Returning fewer agents, or none, is not a
-report, even though it differs from a healthy run.
-
-### Side effects
-
-- `agents` is the exact set, compared on the listed fields. `forbidden_agents` must not appear.
-  `verified` is true if any DNSSEC, signature or DANE check vouches for the agent.
-- `fallback.queries` must not be sent (`forbidden`), must be sent (`required`) or may be
-  (`permitted`).
-- `allowed_query_names` is every name the client may query.
-- `http.requests` must arrive. With `exclusive`, nothing else may. With `connections_allowed: false`
-  the client opens no connection at all.
-- `origin` is the name every ClientHello (SNI) and every request (`Host`, or `:authority` in
-  HTTP/2) must carry. That includes handshakes the client goes on to abort, and a missing SNI.
-
-## The Python adapter
-
-`tests/unit/conformance/` runs the vectors through `discover()` and `AgentClient.invoke()`, over real
-DNS packets and real TLS handshakes on loopback.
+## Running the Python adapter
 
 ```bash
 uv run pytest tests/unit/conformance            # known failures are strict xfails
 uv run pytest tests/unit/conformance --runxfail # known failures shown as failures
 ```
 
-`_known_failures.py` lists each vector the client does not pass, its issue, and the checks that fail.
-`known_failures.json` records everything the client does in that case: agents, queries, connections,
-ClientHellos and requests. Any difference is an error, not an xfail, so a new bug cannot hide behind
-a known one. When a fix lands, the affected entries have to be removed or re-recorded; the error
-prints the new record.
+It runs `discover()` and `AgentClient.invoke()` over real DNS packets and TLS handshakes on loopback.
+A known failure needs an entry in `_known_failures.py` (issue, failing checks) and
+`known_failures.json` (everything the client did). Any deviation is an error that prints the new
+record, so a second bug cannot hide behind the first.
 
-Limits of this adapter:
+## Writing an adapter
 
-- **HTTP/2 is not covered.** The bench's servers only offer HTTP/1.1, and the Python client never asks
-  for anything else. A client that uses HTTP/2 needs a server that checks `:authority` as well.
-- **Only A2A calls and descriptor fetches** are checked for TLS identity. MCP calls go through another
-  HTTP stack.
-- **Isolation** covers everything that uses Python's `socket` module: traffic to any address or port
-  outside the bench fails the test. Extension modules with their own sockets are out of reach.
+1. Serve `dns.records` with RFC 4592 wildcards. `dns.outcomes` come first.
+2. Start an HTTPS server per entry in `hosts` and route its address there. Addresses under
+   `unreachable` refuse connections. Traffic to anything else must fail the run.
+3. Configure the client from `trust`, run `operation`, and check all of `expect`.
 
-### What the DNSSEC vectors prove
+`schema.json` defines the syntax. The less obvious inputs:
 
-The bench plays a validating resolver over a trusted path. It sets the AD bit, or answers SERVFAIL
-with an Extended DNS Error. No zone is signed and no signature is checked.
+| Field | Meaning |
+|---|---|
+| `type: "BINDING"` | SVCB or HTTPS: run once per entry in `bindings` (default SVCB). |
+| `answer_orders: "all"` | Run once per order of the `BINDING` records. |
+| `agent_protocol` | The protocol, in the carrier the client reads: `alpn` today, `proto` later. |
+| `params` | SvcParams by name. `{"hex": ...}` is a raw value. |
+| `requires_keys` | Keys without an agreed number. Skip until the client has one. |
+| `certificates` | The first is the default; another is served when the SNI is one of its names. |
+| `disputed` | A source that says otherwise, and why the vector does not follow it. |
 
-So these vectors show that the client **acts on** what its resolver reports. They do not show DNSSEC
-conformance, and they say nothing about chain validation, which this client does not do.
+### `decision`
 
-## Compatibility with the drafts
+| Value | The client must |
+|---|---|
+| `found` / `absent` | return agents / none, as an ordinary result |
+| `failed` | report the failure explicitly; fewer agents, or none, is not a report |
+| `dropped` | return no agents; how it reports that is open |
+| `accepted` | complete the call |
+| `rejected` | return no agent, or fail every call to one |
+| `unspecified` | satisfy the other checks |
 
-- **SVCB or HTTPS** is undecided (#358), so `BINDING` favours neither. The owner name is the bare
-  agent name, the only form clients read today.
-- **`proto`** has no SvcParamKey number in any published draft. The `s3-proto-*` vectors wait for one
-  and start by themselves once `proto` is in `DNS_AID_KEY_MAP`.
-- **`profile: "legacy"`** marks deployed or transition behaviour (`bap`, protocol in `alpn`, plain
-  string `well-known`, `-01` owner names). Those vectors can be retired with the transition.
+### `reached`
 
-### Disputed
+Every vector names what shows that the client got to the boundary under test. Without it, a client
+that does nothing would pass most negative vectors.
 
-Where a published standard and a later source differ, the vector holds the standard and says so in
-`disputed`. Passing it by weakening the vector is not an option; changing the standard is.
+- `queries`: each must be seen. Without a `type`, any type counts.
+- `connection`, `handshake`: a TCP connection or a ClientHello at that address. If an agent was
+  called, the call itself has to get there, not only discovery.
+- `or_refused`: an explicit security refusal stands in for the connection or handshake, so failing
+  closed early is valid. A timeout, a connection error or a silently missing agent is not a refusal.
+  The flag is only set where the record itself gives a reason to refuse. A bad certificate on the
+  agent's own host can only be found by a handshake.
 
-- **Malformed record beside a valid one.** RFC 9460 section 2.2: if any RR is malformed, the client
-  MUST reject the *entire* RRset. #322 only drops the malformed record. `s6-malformed-rrset` holds the
-  RFC, so it still fails if #322 is implemented as written. `s6-malformed-beside-valid` covers what
-  both agree on.
-- **Descriptor origin.** draft-mk-dnsop-svcb-well-known-01 section 4 leaves the authority to the
-  document that maps the service to SVCB, and defaults to the TargetName. RFC 9460 section 2.3 (MUST)
-  and #361 keep the original name. `s2-substituted-descriptor` and `s2-delegated-descriptor` hold the
-  RFC. They change only if the DNS-AID document names the TargetName as the authority.
+### Other checks
 
-### Open
+- `agents` is the exact set; `forbidden_agents` must not appear. `verified` means that a DNSSEC,
+  signature or DANE check vouches for the agent.
+- `fallback.queries` are `forbidden`, `required` or `permitted`. `allowed_query_names` is every name
+  the client may query.
+- `http.requests` must arrive: exactly `count` times, or at least once without it. `exclusive` allows
+  no others, `connections_allowed: false` no connection at all.
+- `origin` must be the SNI of every ClientHello and the `Host` of every request. No request may use a
+  session whose certificate is not trusted and valid for it.
 
-No vector decides these:
+## Limits
 
-- **Absent `well-known` on an agent record.** draft-blwm-dawn-common-discovery-parameters-00 section
-  3.2.8 omits it when the descriptor is at the protocol's default location. #360 removes
-  default-path fetches.
-- **A record that names no protocol at all**, such as `alpn=h2` alone.
-- **SNI and `Host` for SVCB records.** RFC 9460 section 9.4 states the origin rule for HTTPS records.
-  For SVCB, only certificate validation has a MUST (section 2.3), and #361 asks for the rest.
+- **DNSSEC is simulated.** The bench plays a validating resolver: it sets the AD bit, or answers
+  SERVFAIL with an Extended DNS Error. This shows that the client acts on its resolver's report. It
+  shows nothing about chain validation, which this client does not do.
+- **HTTP/2 is not covered.** The bench only offers HTTP/1.1, which is all this client uses. An HTTP/2
+  client needs the `origin` check on `:authority`.
+- **MCP calls are not covered.** TLS identity is checked for A2A calls and descriptor fetches.
+- **Isolation** covers Python's `socket` module, not extension modules with their own sockets.
+
+## Draft compatibility
+
+- SVCB or HTTPS is undecided (#358), so `BINDING` favours neither.
+- `proto` has no SvcParamKey number yet. The `s3-proto-*` vectors start once it is in
+  `DNS_AID_KEY_MAP`.
+- `profile: "legacy"` marks transition behaviour that can be retired later.
+
+**Disputed, for the maintainers to decide.** The vectors hold the published standard until then:
+
+| Question | Vector follows | Other position |
+|---|---|---|
+| Malformed record beside a valid one (`s6-malformed-rrset`) | RFC 9460 section 2.2: MUST reject the entire RRset | #322: drop the malformed record |
+| Origin of a descriptor (`s2-*-descriptor`) | RFC 9460 section 2.3, #361: the original name | draft-mk-dnsop-svcb-well-known-01 section 4: the TargetName, unless the mapping document says otherwise |
+
+**Open, and not tested:**
+
+- An absent `well-known`: draft-blwm-dawn-common-discovery-parameters-00 section 3.2.8 implies the
+  protocol's default location, #360 removes default-path fetches.
+- A record that names no protocol at all, such as `alpn=h2` alone.
+- For SVCB records, RFC 9460 has a MUST only for certificate validation. Its SNI and `Host` rule
+  (section 9.4) is written for HTTPS records; #361 asks for both.

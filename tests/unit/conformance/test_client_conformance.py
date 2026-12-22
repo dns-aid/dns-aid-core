@@ -84,6 +84,10 @@ def test_the_schema_rejects_mistakes() -> None:
         (("vectors", 0, "dns", "records", 0, "priority"), "1"),
         (("vectors", 0, "unreachable"), ["edge.example.net"]),
         (("vectors", 0, "basis"), []),
+        (("vectors", 0, "expect", "reached"), {}),
+        (("vectors", 0, "expect", "reached"), {"queries": []}),
+        (("vectors", 0, "expect", "reached", "or_refused"), True),  # nothing to stand in for
+        (("vectors", 0, "expect", "decision"), "rejected"),  # needs a connection or handshake
         (("format",), "dns-aid-client-conformance/2"),
     ]
     for path, value in mistakes:

@@ -52,6 +52,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
         "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/custom-card.json"}]}
       }
@@ -100,6 +101,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
         "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/custom-card.json"}]}
       }
@@ -148,6 +150,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
         "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/agents/chat.json"}]}
       }
@@ -191,6 +194,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
         "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/custom-card.json"}]}
       }
@@ -234,6 +238,7 @@
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
       "expect": {
         "decision": "found",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
         "agents": [{"name": "chat", "target": "chat.example.com", "capabilities": ["declared"]}],
         "http": {"requests": [{"host": "203.0.114.10", "method": "GET", "path": "/.well-known/custom-card.json"}]}
       }
@@ -282,7 +287,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-zero-length-entry",
@@ -328,7 +337,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-truncated-entry",
@@ -374,7 +387,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-trailing-octet",
@@ -420,7 +437,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-undecodable",
@@ -467,7 +488,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-undecodable-entry",
@@ -513,7 +538,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-traversal",
@@ -560,7 +589,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-encoded-traversal",
@@ -606,7 +639,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-query",
@@ -652,7 +689,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-leading-slash-entry",
@@ -698,7 +739,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-list-with-bad-entry",
@@ -744,7 +789,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-plain-string-traversal",
@@ -791,7 +840,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "dropped",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-malformed-beside-valid",
@@ -833,7 +886,11 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "unspecified", "forbidden_agents": [{"target": "edge.example.net"}]}
+      "expect": {
+        "decision": "unspecified",
+        "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]},
+        "forbidden_agents": [{"target": "edge.example.net"}]
+      }
     },
     {
       "id": "s6-malformed-rrset",
@@ -880,7 +937,7 @@
         ]
       },
       "operation": {"type": "discover", "domain": "example.com", "name": "chat", "protocol": "a2a"},
-      "expect": {"decision": "dropped"}
+      "expect": {"decision": "dropped", "reached": {"queries": [{"name": "chat.example.com", "type": "BINDING"}]}}
     },
     {
       "id": "s6-index-length-prefixed",
@@ -921,6 +978,7 @@
       "operation": {"type": "discover", "domain": "example.com", "index": "http"},
       "expect": {
         "decision": "unspecified",
+        "reached": {"queries": [{"name": "_index._agents.example.com", "type": "BINDING"}]},
         "http": {"requests": [{"host": "203.0.114.20", "method": "GET", "path": "/.well-known/modelmarket.json"}]}
       }
     },
@@ -961,7 +1019,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "index": "http"},
-      "expect": {"decision": "unspecified", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "unspecified",
+        "reached": {"queries": [{"name": "_index._agents.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-index-truncated",
@@ -1000,7 +1062,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "index": "http"},
-      "expect": {"decision": "unspecified", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "unspecified",
+        "reached": {"queries": [{"name": "_index._agents.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     },
     {
       "id": "s6-index-empty",
@@ -1039,7 +1105,11 @@
         }
       ],
       "operation": {"type": "discover", "domain": "example.com", "index": "http"},
-      "expect": {"decision": "unspecified", "http": {"exclusive": true, "requests": [], "connections_allowed": false}}
+      "expect": {
+        "decision": "unspecified",
+        "reached": {"queries": [{"name": "_index._agents.example.com", "type": "BINDING"}]},
+        "http": {"exclusive": true, "requests": [], "connections_allowed": false}
+      }
     }
   ]
 }
