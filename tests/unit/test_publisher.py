@@ -278,6 +278,32 @@ class TestPublishWellKnown:
         assert svcb["params"]["key65409"] == "agent-card.json"
 
 
+class TestPublishTargetName:
+    """publish() refuses an endpoint that is not one DNS TargetName."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "endpoint",
+        [
+            'agent.example.com key65400="x"',
+            "*.example.com",
+            "a\\032b.example.com",
+            "a.example.com\n",
+        ],
+        ids=["param-injection", "wildcard", "escape", "trailing-lf"],
+    )
+    async def test_malformed_endpoint_is_refused(self, mock_backend: MockBackend, endpoint):
+        with pytest.raises(ValueError, match="TargetName"):
+            await publish(
+                name="chat",
+                domain="example.com",
+                protocol="mcp",
+                endpoint=endpoint,
+                backend=mock_backend,
+            )
+        assert mock_backend.get_svcb_record("example.com", "chat") is None
+
+
 class TestPublishTargetUnderscoreValidation:
     """Tests for the draft-02 §Known-Organization no-underscore-in-target rule."""
 

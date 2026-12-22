@@ -924,10 +924,14 @@ class AgentRecord(BaseModel):
     @field_validator("target_host", mode="after")
     @classmethod
     def _enforce_no_underscore_in_target_host(cls, v: str) -> str:
-        """Mirror the SvcbRecord.target rules on AgentRecord's target_host.
+        """Mirror the SvcbRecord.target underscore rule on AgentRecord's target_host.
 
-        The target_host must be one DNS TargetName (see
-        ``validate_target_name``), and it must not have underscores.
+        This validator does not call ``validate_target_name``. Discovery and
+        endpoint-mode calls also make AgentRecords, from data that the caller
+        does not control (for example, an SVCB target with an escaped label,
+        or an IPv6 address). One such value must not discard the other agents
+        at the same owner. The publish path makes the check in ``publish()``
+        and in ``SvcbRecord``, which ``to_svcb_params()`` uses.
 
         Honours the operator env gate
         ``DNS_AID_ALLOW_UNDERSCORE_TARGET=1`` so the publisher's
@@ -938,10 +942,8 @@ class AgentRecord(BaseModel):
         from dns_aid.utils.validation import (
             _underscore_bypass_env_enabled,
             validate_no_underscore_in_target,
-            validate_target_name,
         )
 
-        validate_target_name(v)
         validate_no_underscore_in_target(v, allow_underscore=_underscore_bypass_env_enabled())
         return v
 

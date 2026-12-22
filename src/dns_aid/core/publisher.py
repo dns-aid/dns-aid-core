@@ -31,6 +31,7 @@ from dns_aid.utils.validation import (
     _underscore_bypass_env_enabled,
     validate_agent_name,
     validate_no_underscore_in_target,
+    validate_target_name,
     validate_well_known_path,
 )
 
@@ -218,6 +219,10 @@ async def publish(
     # what most CAs and DNS providers will actually accept. Without this
     # check a publisher can land a record whose SAN is unrepresentable.
     name = validate_agent_name(name)
+
+    # The backends write the endpoint into the SVCB presentation format. Thus,
+    # refuse an endpoint that is not one DNS name before a request goes out.
+    validate_target_name(endpoint)
 
     # Enforce draft-02 §3.2 (Known Organization, Unknown Agent): the
     # SVCB TargetName MUST NOT contain underscores when reached over

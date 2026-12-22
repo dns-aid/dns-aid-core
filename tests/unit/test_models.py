@@ -38,15 +38,30 @@ class TestAgentRecord:
     """Tests for AgentRecord model."""
 
     @pytest.mark.parametrize("target_host", MALFORMED_TARGETS, ids=MALFORMED_TARGET_IDS)
-    def test_target_host_must_be_one_name(self, target_host):
-        """Test that a target_host that is not one DNS TargetName is refused."""
+    def test_target_host_must_be_one_name_to_make_svcb_params(self, target_host):
+        """Test that a target_host that is not one DNS TargetName cannot be published.
+
+        All publish_agent() implementations call to_svcb_params().
+        """
+        agent = AgentRecord(
+            name="chat",
+            domain="example.com",
+            protocol=Protocol.MCP,
+            target_host=target_host,
+        )
         with pytest.raises(ValidationError):
-            AgentRecord(
-                name="chat",
-                domain="example.com",
-                protocol=Protocol.MCP,
-                target_host=target_host,
-            )
+            agent.to_svcb_params()
+
+    @pytest.mark.parametrize("target_host", ["::1", "*.example.com", "a\\.b.example.com"])
+    def test_target_host_from_other_sources_is_accepted(self, target_host):
+        """Test that data from discovery or an endpoint URL can make an AgentRecord."""
+        agent = AgentRecord(
+            name="chat",
+            domain="example.com",
+            protocol=Protocol.MCP,
+            target_host=target_host,
+        )
+        assert agent.target_host == target_host
 
     def test_create_basic_agent(self):
         """Test creating a basic agent record."""

@@ -555,10 +555,6 @@ def validate_backend(
     return backend
 
 
-# Operator opt-in for the underscore-target bypass. A per-call kwarg /
-# MCP tool arg alone would let a calling LLM flip a draft-02 §Known
-# Organization MUST to a warning on its own. The env gate moves that
-# decision to deployment configuration where humans land it.
 # One label of an SVCB TargetName in presentation format. Underscores are
 # permitted here; validate_no_underscore_in_target() applies the separate
 # draft-02 underscore rule. Use fullmatch() with this pattern: "$" also
@@ -613,6 +609,10 @@ def validate_target_name(target: str) -> str:
     return target
 
 
+# Operator opt-in for the underscore-target bypass. A per-call kwarg /
+# MCP tool arg alone would let a calling LLM flip a draft-02 §Known
+# Organization MUST to a warning on its own. The env gate moves that
+# decision to deployment configuration where humans land it.
 _UNDERSCORE_BYPASS_ENV = "DNS_AID_ALLOW_UNDERSCORE_TARGET"
 
 
