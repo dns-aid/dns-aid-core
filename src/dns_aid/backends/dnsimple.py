@@ -14,12 +14,13 @@ import asyncio
 import os
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
 import structlog
 
+from dns_aid.backends._ownership import svcb_text_is_replaced, txt_rr_is_replaced, txt_strings
 from dns_aid.backends.base import DNSBackend
 from dns_aid.utils.validation import validate_target_name
 
@@ -414,9 +415,16 @@ class DNSimpleBackend(DNSBackend):
         record_type: str,
         contents: list[str],
         ttl: int,
+        is_replaced: Callable[[str], bool],
     ) -> None:
         """
-        Replace all records with the given name and type.
+        Replace the records that DNS-AID owns at the given name and type.
+
+        Other agent protocols and other publishers can have records at the
+        same name (see ``dns_aid.backends._ownership``). ``is_replaced``
+        gets the content of an existing record, as the API gave it, and
+        tells if this write can replace the record. Do not change or delete
+        a record for which it returns False.
 
         This backend uses the individual record endpoints of the DNSimple
         API, thus a replacement is not atomic. (DNSimple also has an atomic
@@ -426,10 +434,10 @@ class DNSimpleBackend(DNSBackend):
 
         1. Keep each existing record that has a new value. Update its TTL
            if necessary.
-        2. Update the other existing records in place with the remaining
+        2. Update the other replaceable records in place with the remaining
            new values.
         3. Create one record for each new value that is still remaining.
-        4. Delete the existing records that are not necessary.
+        4. Delete the replaceable records that are not necessary.
 
         If a request fails, try to undo the recorded changes (see
         ``_undo_replace``) and raise the error. The undo is best-effort:
@@ -452,7 +460,7 @@ class DNSimpleBackend(DNSBackend):
                 remaining.remove(match)
                 if record.get("ttl") != ttl:
                     updates.append((record, {"ttl": ttl}))
-            else:
+            elif is_replaced(record.get("content") or ""):
                 unmatched.append(record)
 
         for record, content in zip(unmatched, remaining, strict=False):
@@ -664,7 +672,13 @@ class DNSimpleBackend(DNSBackend):
         params: dict[str, str],
         ttl: int = 3600,
     ) -> str:
-        """Create SVCB record in DNSimple."""
+        """Create SVCB record in DNSimple.
+
+        Replaces only the records that DNS-AID owns for the same agent
+        protocol. The records of other protocols and other publishers at
+        the same name do not change. An AliasMode record (priority 0)
+        replaces all SVCB records at the name (RFC 9460 section 2.4.2).
+        """
         await self._get_zone(zone)
         domain, fqdn = self._normalize(zone, name)
 
@@ -679,7 +693,14 @@ class DNSimpleBackend(DNSBackend):
         )
 
         content = self._format_svcb_content(priority, target, params)
-        await self._replace_records(domain, name, "SVCB", [content], ttl)
+        await self._replace_records(
+            domain,
+            name,
+            "SVCB",
+            [content],
+            ttl,
+            is_replaced=lambda text: svcb_text_is_replaced(text, priority, params),
+        )
         logger.info("SVCB record created", fqdn=fqdn)
         return fqdn
 
@@ -693,7 +714,8 @@ class DNSimpleBackend(DNSBackend):
         """Create TXT record in DNSimple.
 
         Creates one API record for each value. The content is the raw value;
-        the DNSimple API adds the quotes.
+        the DNSimple API adds the quotes. Replaces only the TXT records that
+        DNS-AID owns. The TXT records of other publishers do not change.
         """
         await self._get_zone(zone)
         domain, fqdn = self._normalize(zone, name)
@@ -706,7 +728,14 @@ class DNSimpleBackend(DNSBackend):
             ttl=ttl,
         )
 
-        await self._replace_records(domain, name, "TXT", values, ttl)
+        await self._replace_records(
+            domain,
+            name,
+            "TXT",
+            values,
+            ttl,
+            is_replaced=lambda text: txt_rr_is_replaced(txt_strings(text), values),
+        )
         logger.info("TXT record created", fqdn=fqdn)
         return fqdn
 

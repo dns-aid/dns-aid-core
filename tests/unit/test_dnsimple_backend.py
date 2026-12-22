@@ -523,6 +523,9 @@ class TestDNSimpleBackendClose:
 
 RECORDS_PATH = "/v2/149004/zones/example.com/records"
 
+# An SVCB record of the same agent protocol, thus a publish replaces it.
+OLD_MCP_SVCB = '1 old.example.com alpn="mcp" port="443"'
+
 
 def _records_page(records: list[dict], current_page: int = 1, total_pages: int = 1) -> MagicMock:
     """Make a mock 200 response for GET .../records with pagination."""
@@ -656,7 +659,11 @@ class TestDNSimpleBackendCreateSVCB:
         """Test that the first existing SVCB record is updated and the others are deleted."""
         backend = _make_backend()
         mock_client, events = _make_client(
-            pages=[_records_page([_record(11), _record(12)])],
+            pages=[
+                _records_page(
+                    [_record(11, content=OLD_MCP_SVCB), _record(12, content=OLD_MCP_SVCB)]
+                )
+            ],
         )
 
         with patch.object(backend, "_get_client", return_value=mock_client):
@@ -851,7 +858,9 @@ class TestDNSimpleBackendCreateSVCB:
     async def test_create_svcb_normalizes_zone(self):
         """Test that zone name is lowercased and trailing dot is stripped in paths."""
         backend = _make_backend()
-        mock_client, events = _make_client(pages=[_records_page([_record(5)])])
+        mock_client, events = _make_client(
+            pages=[_records_page([_record(5, content=OLD_MCP_SVCB)])]
+        )
 
         with patch.object(backend, "_get_client", return_value=mock_client):
             fqdn = await backend.create_svcb_record(
@@ -893,8 +902,12 @@ class TestDNSimpleBackendCreateSVCB:
         backend = _make_backend()
         mock_client, events = _make_client(
             pages=[
-                _records_page([_record(21), _record(22)], current_page=1, total_pages=2),
-                _records_page([_record(23)], current_page=2, total_pages=2),
+                _records_page(
+                    [_record(21, content=OLD_MCP_SVCB), _record(22, content=OLD_MCP_SVCB)],
+                    current_page=1,
+                    total_pages=2,
+                ),
+                _records_page([_record(23, content=OLD_MCP_SVCB)], current_page=2, total_pages=2),
             ],
         )
 
@@ -973,7 +986,14 @@ class TestDNSimpleBackendCreateTXT:
         """Test that existing TXT records are deleted and one record is posted per value."""
         backend = _make_backend()
         mock_client, events = _make_client(
-            pages=[_records_page([_record(31, rtype="TXT"), _record(32, rtype="TXT")])],
+            pages=[
+                _records_page(
+                    [
+                        _record(31, rtype="TXT", content='"capabilities=old"'),
+                        _record(32, rtype="TXT", content='"version=0.9.0"'),
+                    ]
+                )
+            ],
         )
 
         with patch.object(backend, "_get_client", return_value=mock_client):
@@ -1008,7 +1028,7 @@ class TestDNSimpleBackendCreateTXT:
                     [
                         _record(31, rtype="TXT", content='"version=1.0.0"'),
                         _record(32, rtype="TXT", content='"capabilities=search"'),
-                        _record(33, rtype="TXT", content='"old=1"'),
+                        _record(33, rtype="TXT", content='"category=old"'),
                     ]
                 )
             ],
@@ -1110,8 +1130,8 @@ class TestDNSimpleBackendCreateTXT:
             pages=[
                 _records_page(
                     [
-                        _record(31, rtype="TXT", content='"a=1"'),
-                        _record(32, rtype="TXT", content='"b=2"'),
+                        _record(31, rtype="TXT", content='"description=1"'),
+                        _record(32, rtype="TXT", content='"use_cases=2"'),
                     ]
                 )
             ],
@@ -1170,7 +1190,7 @@ class TestDNSimpleBackendCreateTXT:
         """Test that the undo sends the old API content, so literal quotes stay."""
         backend = _make_backend()
         mock_client, events = _make_client(
-            pages=[_records_page([_record(31, rtype="TXT", content='"\\"quoted\\""')])],
+            pages=[_records_page([_record(31, rtype="TXT", content='"description=\\"quoted\\""')])],
             post_responses=[_status_response(400)],
         )
 
@@ -1184,7 +1204,7 @@ class TestDNSimpleBackendCreateTXT:
 
         assert _patches(events) == [
             ("PATCH", f"{RECORDS_PATH}/31", {"content": "a=1", "ttl": 3600}),
-            ("PATCH", f"{RECORDS_PATH}/31", {"content": '"\\"quoted\\""', "ttl": 3600}),
+            ("PATCH", f"{RECORDS_PATH}/31", {"content": '"description=\\"quoted\\""', "ttl": 3600}),
         ]
 
     @pytest.mark.asyncio
@@ -1192,7 +1212,7 @@ class TestDNSimpleBackendCreateTXT:
         """Test that a failed undo request is logged and the first error is raised."""
         backend = _make_backend()
         mock_client, events = _make_client(
-            pages=[_records_page([_record(31, rtype="TXT", content='"a=1"')])],
+            pages=[_records_page([_record(31, rtype="TXT", content='"description=1"')])],
             post_responses=[_status_response(422)],
             delete_responses=[],
             patch_responses=[_status_response(200, {"id": 31}), _status_response(500)],
@@ -1223,8 +1243,8 @@ class TestDNSimpleBackendCreateTXT:
                     [
                         _record(31, rtype="TXT", content='"capabilities=search"'),
                         _record(32, rtype="TXT", content='"version=1.0.0"'),
-                        _record(33, rtype="TXT", content='"realm=prod"'),
-                        _record(34, rtype="TXT", content='"region=eu"'),
+                        _record(33, rtype="TXT", content='"category=prod"'),
+                        _record(34, rtype="TXT", content='"use_cases=eu"'),
                     ]
                 )
             ],
@@ -1275,7 +1295,7 @@ class TestDNSimpleBackendCreateTXT:
         """
         backend = _make_backend()
         mock_client, events = _make_client(
-            pages=[_records_page([_record(31, rtype="TXT", content='"a=1"')])],
+            pages=[_records_page([_record(31, rtype="TXT", content='"description=1"')])],
             post_responses=[_status_response(201, {"id": 901}), _status_response(422)],
             delete_responses=[_status_response(undo_status)],
         )
@@ -1293,7 +1313,7 @@ class TestDNSimpleBackendCreateTXT:
         assert _patches(events)[-1] == (
             "PATCH",
             f"{RECORDS_PATH}/31",
-            {"content": '"a=1"', "ttl": 3600},
+            {"content": '"description=1"', "ttl": 3600},
         )
 
     @pytest.mark.asyncio
@@ -1304,9 +1324,9 @@ class TestDNSimpleBackendCreateTXT:
             pages=[
                 _records_page(
                     [
-                        _record(31, rtype="TXT", content='"a=1"'),
-                        _record(32, rtype="TXT", content='"b=2"'),
-                        _record(33, rtype="TXT", content='"c=3"'),
+                        _record(31, rtype="TXT", content='"description=1"'),
+                        _record(32, rtype="TXT", content='"use_cases=2"'),
+                        _record(33, rtype="TXT", content='"category=3"'),
                     ]
                 )
             ],
@@ -1318,14 +1338,16 @@ class TestDNSimpleBackendCreateTXT:
             patch.object(backend, "_get_client", return_value=mock_client),
             pytest.raises(httpx.HTTPStatusError) as exc_info,
         ):
-            await backend.create_txt_record(zone="example.com", name="chat", values=["a=1"])
+            await backend.create_txt_record(
+                zone="example.com", name="chat", values=["description=1"]
+            )
 
         assert exc_info.value.response.status_code == 500
         assert _posts(events) == [
             (
                 "POST",
                 RECORDS_PATH,
-                {"name": "chat", "type": "TXT", "content": '"b=2"', "ttl": 3600},
+                {"name": "chat", "type": "TXT", "content": '"use_cases=2"', "ttl": 3600},
             ),
         ]
 
@@ -2115,7 +2137,7 @@ class TestDNSimpleSVCBComparison:
     async def test_equal_second_record_is_kept_and_the_other_deleted(self):
         """The record already equal to the new value stays; nothing is PATCHed to it."""
         backend = _make_backend()
-        other = _record(11, content='1 chat.example.com alpn="a2a" port="443"')
+        other = _record(11, content=OLD_MCP_SVCB)
         equal = _record(12, content=self.STORED)
         for r in (other, equal):
             r["ttl"] = 300
@@ -2134,3 +2156,120 @@ class TestDNSimpleSVCBComparison:
         assert _patches(events) == []
         assert _posts(events) == []
         assert _deletes(events) == [("DELETE", f"{RECORDS_PATH}/11")]
+
+
+class TestDNSimpleOwnership:
+    """The backend replaces only the records that DNS-AID owns at a shared name."""
+
+    A2A = '1 agent.example.com alpn="a2a" port="443"'
+    FOREIGN_SVCB = '1 site.example.com alpn="h2" port="443" key65420="a2a"'
+    FOREIGN_TXT = '"txtvers=1" "proto=a2a" "path=/a2a"'
+
+    @staticmethod
+    async def _svcb(records: list[dict], priority: int = 1, params: dict | None = None, **client):
+        backend = _make_backend()
+        mock_client, events = _make_client(pages=[_records_page(records)], **client)
+        with patch.object(backend, "_get_client", return_value=mock_client):
+            await backend.create_svcb_record(
+                zone="example.com",
+                name="chat",
+                priority=priority,
+                target="chat.example.com.",
+                params={"alpn": "mcp", "port": "443"} if params is None else params,
+                ttl=3600,
+            )
+        return events
+
+    @staticmethod
+    async def _txt(records: list[dict], values: list[str]):
+        backend = _make_backend()
+        mock_client, events = _make_client(pages=[_records_page(records)])
+        with patch.object(backend, "_get_client", return_value=mock_client):
+            await backend.create_txt_record(
+                zone="example.com", name="chat", values=values, ttl=3600
+            )
+        return events
+
+    @pytest.mark.asyncio
+    async def test_svcb_of_other_protocol_and_publisher_do_not_change(self):
+        events = await self._svcb(
+            [_record(11, content=self.A2A), _record(12, content=self.FOREIGN_SVCB)]
+        )
+
+        assert _patches(events) == []
+        assert _deletes(events) == []
+        assert [p[2]["content"] for p in _posts(events)] == [
+            '1 chat.example.com alpn="mcp" port="443"'
+        ]
+
+    @pytest.mark.asyncio
+    async def test_svcb_of_same_protocol_is_replaced_between_siblings(self):
+        events = await self._svcb(
+            [
+                _record(11, content=self.A2A),
+                _record(12, content=OLD_MCP_SVCB),
+                _record(13, content=self.FOREIGN_SVCB),
+                _record(14, content=OLD_MCP_SVCB),
+            ]
+        )
+
+        assert [p[1] for p in _patches(events)] == [f"{RECORDS_PATH}/12"]
+        assert _posts(events) == []
+        assert _deletes(events) == [("DELETE", f"{RECORDS_PATH}/14")]
+
+    @pytest.mark.asyncio
+    async def test_svcb_alias_mode_replaces_all_records(self):
+        """RFC 9460 section 2.4.2: an AliasMode record is alone in its RRset."""
+        events = await self._svcb(
+            [_record(11, content=self.A2A), _record(12, content=OLD_MCP_SVCB)],
+            priority=0,
+            params={},
+        )
+
+        assert [p[1] for p in _patches(events)] == [f"{RECORDS_PATH}/11"]
+        assert _deletes(events) == [("DELETE", f"{RECORDS_PATH}/12")]
+
+    @pytest.mark.asyncio
+    async def test_svcb_that_does_not_parse_does_not_change(self):
+        events = await self._svcb([_record(11, content="garbage")])
+
+        assert _patches(events) == []
+        assert _deletes(events) == []
+        assert len(_posts(events)) == 1
+
+    @pytest.mark.asyncio
+    async def test_txt_of_other_publisher_does_not_change(self):
+        events = await self._txt(
+            [_record(31, rtype="TXT", content=self.FOREIGN_TXT)], ["capabilities=chat"]
+        )
+
+        assert _patches(events) == []
+        assert _deletes(events) == []
+        assert [p[2]["content"] for p in _posts(events)] == ["capabilities=chat"]
+
+    @pytest.mark.asyncio
+    async def test_txt_replaces_only_dns_aid_records(self):
+        events = await self._txt(
+            [
+                _record(31, rtype="TXT", content=self.FOREIGN_TXT),
+                _record(32, rtype="TXT", content='"capabilities=old"'),
+                _record(33, rtype="TXT", content='"version=0.9.0"'),
+            ],
+            ["capabilities=chat"],
+        )
+
+        assert _patches(events) == [
+            ("PATCH", f"{RECORDS_PATH}/32", {"content": "capabilities=chat", "ttl": 3600})
+        ]
+        assert _posts(events) == []
+        assert _deletes(events) == [("DELETE", f"{RECORDS_PATH}/33")]
+
+    @pytest.mark.asyncio
+    async def test_index_txt_is_replaced(self):
+        """The write sets the ``agents`` key, thus it owns the old index value."""
+        events = await self._txt(
+            [_record(31, rtype="TXT", content='"agents=a:mcp"')], ["agents=a:mcp,b:a2a"]
+        )
+
+        assert [p[1] for p in _patches(events)] == [f"{RECORDS_PATH}/31"]
+        assert _posts(events) == []

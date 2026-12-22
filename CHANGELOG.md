@@ -15,8 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record. Each TXT value is a separate API record. The account ID is found
   from `/v2/whoami` when `DNSIMPLE_ACCOUNT_ID` is not set. `DNSIMPLE_BASE_URL`
   selects the sandbox. The backend uses the individual record endpoints, so a
-  replacement is not atomic. The backend keeps equal records, updates the
-  other records in place, creates and deletes as the last steps, and tries to
+  replacement is not atomic. A publish replaces only the SVCB and TXT records
+  that DNS-AID owns at the name, and does not change the records of other
+  protocols and other publishers. The backend keeps equal records, updates the
+  other replaceable records in place, creates and deletes as the last steps, and tries to
   undo its recorded changes if a request fails. This undo is best-effort: the
   old records do not always come back, and a record that is created again
   gets a new ID. The backend removes a trailing dot from the SVCB target (the

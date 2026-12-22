@@ -20,7 +20,7 @@ existing RRs) so each backend can apply them to its own API shape.
 
 Known limitations:
 
-- Applied by the ddns, route53, cloudflare and mock backends only. The
+- Applied by the ddns, route53, cloudflare, dnsimple and mock backends only. The
   cloud_dns, ns1, akamai_edgedns and infoblox backends still replace the
   whole SVCB and TXT RRsets (issue #246 tracks them).
 - Every backend reads the RRset and then writes it, with no precondition
