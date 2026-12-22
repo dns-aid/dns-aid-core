@@ -7,7 +7,9 @@ import hashlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import dns.flags
+import dns.message
 import dns.resolver
+import dns.rrset
 import httpx
 import pytest
 
@@ -66,6 +68,17 @@ def mock_tlsa_rdata():
 # =============================================================================
 # Tests for _check_svcb_record()
 # =============================================================================
+
+
+def _svcb_answer(qname: str, rdtype: str, *records: tuple[str, str, str]) -> dns.resolver.Answer:
+    """A dnspython Answer for ``qname``, built from (owner, type, rdata) answer records."""
+    response = dns.message.make_response(dns.message.make_query(qname, rdtype))
+    for owner, record_type, rdata in records:
+        response.answer.append(dns.rrset.from_text(owner, 300, "IN", record_type, rdata))
+    # Through the wire format, as a resolver receives it.
+    response = dns.message.from_wire(response.to_wire())
+    question = response.question[0]
+    return dns.resolver.Answer(question.name, question.rdtype, question.rdclass, response)
 
 
 class TestCheckSvcbRecord:
@@ -171,6 +184,89 @@ class TestCheckSvcbRecord:
             result = await _check_svcb_record("_agent._mcp._agents.example.com")
 
             assert result is not None
+            assert result["valid"] is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("rdtype", ["SVCB", "HTTPS"])
+    async def test_service_mode_root_target_is_the_owner(self, rdtype):
+        """RFC 9460 §2.5.2: ServiceMode TargetName "." means the owner name."""
+        answer = _svcb_answer(
+            "billing.agents.example.com.",
+            rdtype,
+            ("billing.agents.example.com.", rdtype, '1 . alpn="mcp" port=8443'),
+        )
+        side_effect = [answer] if rdtype == "SVCB" else [dns.resolver.NoAnswer(), answer]
+
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as mock_resolver:
+            resolver_instance = MagicMock()
+            resolver_instance.resolve = AsyncMock(side_effect=side_effect)
+            mock_resolver.return_value = resolver_instance
+
+            result = await _check_svcb_record("billing.agents.example.com.")
+
+            assert result is not None
+            assert result["target"] == "billing.agents.example.com"
+            assert result["port"] == 8443
+            assert result["valid"] is True
+
+    @pytest.mark.asyncio
+    async def test_service_mode_root_target_after_cname_is_the_canonical_name(self):
+        """The owner of the record is where the answer was found, not the name queried."""
+        answer = _svcb_answer(
+            "billing.example.com.",
+            "SVCB",
+            ("billing.example.com.", "CNAME", "agent7.provider.example."),
+            ("agent7.provider.example.", "SVCB", '1 . alpn="mcp" port=8443'),
+        )
+
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as mock_resolver:
+            resolver_instance = MagicMock()
+            resolver_instance.resolve = AsyncMock(return_value=answer)
+            mock_resolver.return_value = resolver_instance
+
+            result = await _check_svcb_record("billing.example.com")
+
+            assert result is not None
+            assert result["target"] == "agent7.provider.example"
+            assert result["valid"] is True
+
+    @pytest.mark.asyncio
+    async def test_service_mode_root_target_without_canonical_name_is_the_queried_name(self):
+        """An answer that carries no canonical name falls back to the name queried."""
+        rdata = MagicMock()
+        rdata.target = MagicMock()
+        rdata.target.__str__ = MagicMock(return_value=".")
+        rdata.priority = 1
+        rdata.params = {}
+
+        mock_answers = MagicMock()
+        mock_answers.__iter__ = MagicMock(return_value=iter([rdata]))
+
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as mock_resolver:
+            resolver_instance = MagicMock()
+            resolver_instance.resolve = AsyncMock(return_value=mock_answers)
+            mock_resolver.return_value = resolver_instance
+
+            result = await _check_svcb_record("billing.agents.example.com.")
+
+            assert result is not None
+            assert result["target"] == "billing.agents.example.com"
+            assert result["valid"] is True
+
+    @pytest.mark.asyncio
+    async def test_alias_mode_root_target_stays_invalid(self):
+        """RFC 9460 §2.5.1: AliasMode TargetName "." means the service is not available."""
+        answer = _svcb_answer("site.example.com.", "SVCB", ("site.example.com.", "SVCB", "0 ."))
+
+        with patch("dns_aid.core.validator.dns.asyncresolver.Resolver") as mock_resolver:
+            resolver_instance = MagicMock()
+            resolver_instance.resolve = AsyncMock(return_value=answer)
+            mock_resolver.return_value = resolver_instance
+
+            result = await _check_svcb_record("site.example.com")
+
+            assert result is not None
+            assert result["target"] == ""
             assert result["valid"] is False
 
 

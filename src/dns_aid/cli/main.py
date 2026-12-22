@@ -299,39 +299,50 @@ def publish(
 
     console.print("\n[bold]Publishing agent to DNS...[/bold]\n")
 
-    result = run_async(
-        do_publish(
-            name=name,
-            domain=domain,
-            protocol=protocol,
-            endpoint=endpoint,
-            port=port,
-            capabilities=capability or [],
-            version=version,
-            description=description,
-            use_cases=use_case or [],
-            category=category,
-            ttl=ttl,
-            backend=dns_backend,
-            cap_uri=cap_uri,
-            cap_sha256=cap_sha256,
-            well_known_path=well_known,
-            bap=bap_value,
-            policy_uri=policy_uri,
-            realm=realm,
-            connect_class=connect_class,
-            connect_meta=connect_meta,
-            enroll_uri=enroll_uri,
-            ipv4_hint=",".join(ipv4hint) if ipv4hint else None,
-            ipv6_hint=",".join(ipv6hint) if ipv6hint else None,
-            sign=sign,
-            private_key_path=private_key,
-            **({"sig_validity_seconds": sig_validity} if sig_validity is not None else {}),
-            sig_kid=sig_kid,
-            allow_underscore_target=allow_underscore_target,
-            publish_walkable_alias=walkable,
+    from dns_aid.utils.validation import ValidationError as _InputError
+
+    try:
+        result = run_async(
+            do_publish(
+                name=name,
+                domain=domain,
+                protocol=protocol,
+                endpoint=endpoint,
+                port=port,
+                capabilities=capability or [],
+                version=version,
+                description=description,
+                use_cases=use_case or [],
+                category=category,
+                ttl=ttl,
+                backend=dns_backend,
+                cap_uri=cap_uri,
+                cap_sha256=cap_sha256,
+                well_known_path=well_known,
+                bap=bap_value,
+                policy_uri=policy_uri,
+                realm=realm,
+                connect_class=connect_class,
+                connect_meta=connect_meta,
+                enroll_uri=enroll_uri,
+                ipv4_hint=",".join(ipv4hint) if ipv4hint else None,
+                ipv6_hint=",".join(ipv6hint) if ipv6hint else None,
+                sign=sign,
+                private_key_path=private_key,
+                **({"sig_validity_seconds": sig_validity} if sig_validity is not None else {}),
+                sig_kid=sig_kid,
+                allow_underscore_target=allow_underscore_target,
+                publish_walkable_alias=walkable,
+            )
         )
-    )
+    except _InputError as exc:
+        # Bad input (agent name, target, capabilities, ...): one line, no traceback.
+        # The message carries user input; escape it so "[bold]x" can't
+        # restyle the output or raise MarkupError.
+        from rich.markup import escape
+
+        error_console.print(f"[red]✗ {escape(str(exc))}[/red]")
+        raise typer.Exit(1) from exc
 
     if result.success:
         console.print("[green]✓ Agent published successfully![/green]\n")
@@ -373,6 +384,27 @@ def publish(
 # ============================================================================
 # DISCOVER COMMAND
 # ============================================================================
+
+
+def _parse_resolver_option(values: list[str] | None) -> list[str] | None:
+    """Validate ``--resolver`` values; exit 64 (EX_USAGE) on bad input.
+
+    Validation goes through ``dns_aid.core.resolver.parse_nameservers`` rather
+    than ``utils/validation.py``: that module validates names, domains and
+    endpoints, while a resolver value is an IP, IP#port or DoH URL that only
+    the resolver parser knows how to build. The CLI user is the operator, so
+    ``https://`` DoH URLs are accepted here (the MCP layer rejects them).
+    """
+    if not values:
+        return None
+    from dns_aid.core.resolver import parse_nameservers
+
+    try:
+        parse_nameservers(values)
+    except ValueError as exc:
+        error_console.print(f"[red]Invalid --resolver:[/red] {exc}")
+        raise typer.Exit(code=64) from exc
+    return [v for item in values for v in item.split(",") if v.strip()]
 
 
 @app.command()
@@ -497,6 +529,16 @@ def discover(
             "(defense-in-depth; requires DNSSEC to be meaningful — pair with --min-dnssec).",
         ),
     ] = False,
+    resolver: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--resolver",
+            "--nameserver",
+            help="Recursive resolver to query instead of the system one (repeatable): "
+            "an IP address, IP#port, or an https:// DoH URL. DNSSEC results are this "
+            "resolver's AD bit, so use a validating resolver you trust.",
+        ),
+    ] = None,
 ):
     """
     Discover agents at a domain using DNS-AID protocol.
@@ -511,13 +553,16 @@ def discover(
         dns-aid discover example.com --protocol mcp
         dns-aid discover example.com --name chat --require-signed
         dns-aid discover example.com --capabilities payment-processing --auth-type oauth2
+        dns-aid discover example.com --resolver 10.53.0.3
     """
     from dns_aid.core.discoverer import _dnssec_check_runs
     from dns_aid.core.discoverer import discover as do_discover
-    from dns_aid.core.models import CATALOG_ENDPOINT_SOURCES
+    from dns_aid.core.models import CATALOG_ENDPOINT_SOURCES, DNSSECError
 
     # Human-readable status header — suppressed in --json mode so stdout stays
     # a single machine-parseable JSON document.
+    nameservers = _parse_resolver_option(resolver)
+
     if not json_output:
         method = "HTTP index" if use_http_index else "DNS"
         console.print(f"\n[bold]Discovering agents at {domain} via {method}...[/bold]\n")
@@ -544,11 +589,24 @@ def discover(
                 require_signed_params=require_signed_params,
                 require_signature_algorithm=require_signature_algorithm,
                 verify_dane=verify_dane,
+                nameservers=nameservers,
             )
         )
     except ValueError as exc:
         error_console.print(f"[red]Invalid filter combination:[/red] {exc}")
         raise typer.Exit(code=64) from exc
+    except DNSSECError as exc:
+        # --require-dnssec refused one or more agents. A policy failure, not a
+        # crash: report it like the other CLI errors instead of a traceback.
+        if json_output:
+            import json
+
+            error_console.print_json(
+                json.dumps({"error": {"class": "DNSSECError", "message": str(exc)}})
+            )
+        else:
+            error_console.print(f"[red]DNSSEC validation failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
 
     if json_output:
         import json
@@ -557,6 +615,8 @@ def discover(
             "domain": result.domain,
             "query": result.query,
             "discovery_method": "http_index" if use_http_index else "dns",
+            # Only present with --resolver, so default output is unchanged.
+            **({"resolver": nameservers} if nameservers else {}),
             "agents": [
                 {
                     "name": a.name,
@@ -1074,6 +1134,16 @@ def search(
 @app.command()
 def verify(
     fqdn: Annotated[str, typer.Argument(help="FQDN to verify (e.g., chat.example.com)")],
+    resolver: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--resolver",
+            "--nameserver",
+            help="Recursive resolver to query instead of the system one (repeatable): "
+            "an IP address, IP#port, or an https:// DoH URL. DNSSEC results are this "
+            "resolver's AD bit, so use a validating resolver you trust.",
+        ),
+    ] = None,
 ):
     """
     Verify DNS-AID records for an agent.
@@ -1082,12 +1152,17 @@ def verify(
 
     Example:
         dns-aid verify chat.example.com
+        dns-aid verify chat.example.com --resolver 10.53.0.3
     """
     from dns_aid.core.validator import verify as do_verify
 
-    console.print(f"\n[bold]Verifying {fqdn}...[/bold]\n")
+    nameservers = _parse_resolver_option(resolver)
 
-    result = run_async(do_verify(fqdn))
+    console.print(f"\n[bold]Verifying {fqdn}...[/bold]\n")
+    if nameservers:
+        console.print(f"  [dim]Resolver: {', '.join(nameservers)}[/dim]\n")
+
+    result = run_async(do_verify(fqdn, nameservers=nameservers) if nameservers else do_verify(fqdn))
 
     # Display results
     def status(ok: bool | None) -> str:
@@ -1113,6 +1188,11 @@ def verify(
 
     if result.endpoint_latency_ms:
         console.print(f"    [dim]Latency: {result.endpoint_latency_ms:.0f}ms[/dim]")
+    if result.cap_sha256_status is not None:
+        cap_ok = {"match": True, "mismatch": False}.get(result.cap_sha256_status)
+        console.print(f"  {status(cap_ok)} cap-sha256 matches served descriptor")
+        if result.cap_sha256_note:
+            console.print(f"    [dim]{result.cap_sha256_note}[/dim]")
 
     console.print(
         f"\n[bold]Security Score:[/bold] {result.security_score}/100 ({result.security_rating})"

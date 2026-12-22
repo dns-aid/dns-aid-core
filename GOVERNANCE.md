@@ -22,7 +22,14 @@ Contributors who have earned the ability to merge pull requests. Committers are 
 
 | Name | GitHub | Role |
 |------|--------|------|
-| Igor Racic | [@iracic82](https://github.com/iracic82) | Project Lead |
+| Nick Williams | [@nicknacnic](https://github.com/nicknacnic) | Project Lead |
+| Ingmar Van Glabbeek | [@IngmarVG-IB](https://github.com/IngmarVG-IB) | Committer |
+
+**Emeritus Committers:**
+
+| Name | GitHub | Role |
+|------|--------|------|
+| Igor Racic | [@iracic82](https://github.com/iracic82) | Project Lead, 2024-12 to 2026-09 |
 
 ### Project Lead
 

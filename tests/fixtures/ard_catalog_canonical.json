@@ -63,8 +63,8 @@
         "identity": "spiffe://acme.com/registry/global",
         "identityType": "spiffe",
         "attestations": [
-          { "type": "SPIFFE-X509", "uri": "https://acme.com/.well-known/spiffe/jwks" },
-          { "type": "SOC2-Type2", "uri": "https://trust.acme.com/reports/soc2.pdf" }
+          { "type": "SPIFFE-X509", "uri": "https://acme.com/.well-known/spiffe/jwks", "mediaType": "application/jwk-set+json" },
+          { "type": "SOC2-Type2", "uri": "https://trust.acme.com/reports/soc2.pdf", "mediaType": "application/pdf" }
         ]
       }
     },

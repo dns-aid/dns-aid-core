@@ -34,21 +34,30 @@ import hashlib
 import os
 import ssl
 import time
+from collections.abc import Sequence
 from datetime import UTC
 
 import dns.asyncresolver
 import dns.flags
+import dns.name
 import dns.rdatatype
 import dns.resolver
 import httpx
 import structlog
 
-from dns_aid.core.models import DNSSECDetail, TLSDetail, VerifyResult
+from dns_aid.core.models import CapSha256Status, DNSSECDetail, TLSDetail, VerifyResult
+from dns_aid.core.resolver import current_nameservers, make_resolver, scoped_nameservers
 
 logger = structlog.get_logger(__name__)
 
 
-async def verify(fqdn: str, *, verify_dane_cert: bool = False) -> VerifyResult:
+@scoped_nameservers
+async def verify(
+    fqdn: str,
+    *,
+    verify_dane_cert: bool = False,
+    nameservers: str | Sequence[str] | None = None,
+) -> VerifyResult:
     """
     Verify DNS-AID records for an agent.
 
@@ -65,6 +74,10 @@ async def verify(fqdn: str, *, verify_dane_cert: bool = False) -> VerifyResult:
         verify_dane_cert: If True, perform full DANE certificate matching
                          (connect to endpoint and compare TLS cert against
                          TLSA record). Default False (existence check only).
+        nameservers: Recursive resolver(s) to query instead of the system
+                     resolver: an IP address, ``IP#port``, an ``https://``
+                     DoH URL, or a list. ``dnssec_valid`` is that resolver's
+                     AD bit. See :mod:`dns_aid.core.resolver`.
 
     Returns:
         VerifyResult with security validation results
@@ -88,6 +101,9 @@ async def verify(fqdn: str, *, verify_dane_cert: bool = False) -> VerifyResult:
     dnssec_detail = await _check_dnssec_detail(fqdn)
     result.dnssec_detail = dnssec_detail
     result.dnssec_valid = dnssec_detail.validated
+    resolvers = current_nameservers()
+    if resolvers:
+        result.dnssec_note += f" (resolver: {', '.join(resolvers)})"
 
     # 3. Check DANE/TLSA (if target is available)
     # Per IETF draft Section 4.4.1, DANE TLSA SHOULD be used to bind
@@ -134,6 +150,16 @@ async def verify(fqdn: str, *, verify_dane_cert: bool = False) -> VerifyResult:
     if target and port:
         result.tls_detail = await _check_tls(target, port)
 
+    # 6. Compare cap-sha256 with the descriptor actually served. A mismatch
+    # means a compliant consumer refuses the record (draft-02 §6.1), so it
+    # withholds the SVCB points in security_score and rates the record
+    # Poor. No pin, or a pin that could not be checked, is reported but does
+    # not change the score.
+    if svcb_data:
+        result.cap_sha256_status, result.cap_sha256_note = await _check_cap_pins(
+            svcb_data.get("cap_pins", [])
+        )
+
     logger.info(
         "Verification complete",
         fqdn=fqdn,
@@ -151,7 +177,9 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
     Returns dict with target, port, and validity info, or None if not found.
     """
     try:
-        resolver = dns.asyncresolver.Resolver()
+        from dns_aid.core.discoverer import _rrset_owner
+
+        resolver = make_resolver()
 
         # Query SVCB record
         try:
@@ -164,8 +192,22 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
                 logger.debug("No SVCB/HTTPS record found", fqdn=fqdn)
                 return None
 
-        for rdata in answers:
+        # Lowest SvcPriority first (RFC 9460 §2.4.1) so the record reported
+        # does not depend on the order the resolver returned the RRset in.
+        ordered = sorted(answers, key=lambda r: r.priority)
+        # The name the answer was found at: the canonical name when a CNAME
+        # was followed, else the queried name. Same helper as discovery, so
+        # verify and discover agree on what a TargetName of "." stands for.
+        owner = _rrset_owner(answers, fqdn)
+        pins = _cap_pins(ordered, owner)
+        for rdata in ordered:
             target = str(rdata.target).rstrip(".")
+            if not target and rdata.priority > 0:
+                # RFC 9460 §2.5.2: in ServiceMode a TargetName of "." means
+                # the record's owner name. In AliasMode (§2.5.1) "." means
+                # "no service", so that case keeps the empty target and
+                # stays invalid.
+                target = owner
 
             # Extract port from params
             port = 443
@@ -191,6 +233,7 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
                 "port": port,
                 "valid": is_valid,
                 "priority": rdata.priority,
+                "cap_pins": pins,
             }
 
     except dns.resolver.NXDOMAIN:
@@ -199,6 +242,83 @@ async def _check_svcb_record(fqdn: str) -> dict | None:
         logger.debug("SVCB query failed", fqdn=fqdn, error=str(e))
 
     return None
+
+
+def _cap_pins(rdatas: list, owner: str) -> list[dict]:
+    """``cap`` / ``cap-sha256`` / ``well-known`` of each ServiceMode rdata.
+
+    ``owner`` is the owner name of the RRset the rdatas came from, which a
+    TargetName of ``.`` stands for (see ``discoverer._rrset_owner``).
+    """
+    from dns_aid.core.discoverer import _parse_svcb_custom_params, _well_known_from_rdata
+
+    pins = []
+    for rdata in rdatas:
+        # AliasMode carries no descriptor, and its "." means "no service"
+        # (RFC 9460 §2.5.1), so it is never turned into a host here.
+        if rdata.priority == 0:
+            continue
+        target = str(rdata.target).rstrip(".")
+        if not target:
+            # RFC 9460 §2.5.2: in ServiceMode a TargetName of "." means the
+            # record's owner name. Without this the well-known URL had no
+            # host, the pin came back "unverified" and a wrong pin kept the
+            # full score.
+            target = owner
+        params = _parse_svcb_custom_params(str(rdata))
+        pins.append(
+            {
+                "target": target,
+                "cap": params.get("cap"),
+                "cap_sha256": params.get("cap-sha256"),
+                # Decoded from the raw SvcParam the way discovery does it
+                # (plain string or a wk-01 length-prefixed list), so both
+                # pick the same descriptor URL.
+                "well_known": _well_known_from_rdata(rdata, target, params.get("well-known")),
+            }
+        )
+    return pins
+
+
+async def _check_cap_pins(pins: list[dict]) -> tuple[CapSha256Status, str]:
+    """Compare every published ``cap-sha256`` with the descriptor served.
+
+    Returns ``(status, note)``. Status is ``mismatch`` if any pin does not
+    match, else ``unverified`` if any pin could not be checked, else
+    ``match``; ``absent`` when no record carries ``cap-sha256``.
+    """
+    from dns_aid.core.cap_fetcher import check_cap_digest, descriptor_url
+
+    pinned = [p for p in pins if p.get("cap_sha256")]
+    if not pinned:
+        return "absent", "No cap-sha256 published; descriptor integrity not pinned"
+
+    outcomes: list[tuple[CapSha256Status, str]] = []
+    for pin in pinned:
+        url = descriptor_url(pin.get("cap"), pin.get("well_known"), pin["target"])
+        expected = pin["cap_sha256"]
+        if url is None:
+            outcomes.append(("unverified", "cap-sha256 published but no https descriptor URL"))
+            continue
+        status, actual = await check_cap_digest(url, expected)
+        if status == "match":
+            outcomes.append(("match", f"cap-sha256 matches {url}"))
+        elif status == "mismatch":
+            outcomes.append(
+                (
+                    "mismatch",
+                    f"cap-sha256 mismatch for {url}: published {expected}, served {actual}",
+                )
+            )
+        else:
+            outcomes.append(("unverified", f"cap-sha256 not checked: could not fetch {url}"))
+
+    wanted: CapSha256Status
+    for wanted in ("mismatch", "unverified", "match"):
+        notes = [n for st, n in outcomes if st == wanted]
+        if notes:
+            return wanted, "; ".join(notes)
+    return "absent", ""  # unreachable
 
 
 def _response_carries_rrsig(response) -> bool:
@@ -259,7 +379,7 @@ async def _check_dnssec_with_evidence(fqdn: str) -> tuple[bool, bool]:
     """
     signed = False
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
 
         # Enable DNSSEC validation
         resolver.use_edns(edns=0, ednsflags=dns.flags.DO)
@@ -286,8 +406,8 @@ async def _check_dnssec_with_evidence(fqdn: str) -> tuple[bool, bool]:
                     if ad_flag:
                         logger.debug("DNSSEC validated via TXT", fqdn=fqdn)
                         return True, signed
-            except Exception:
-                pass
+            except Exception as txt_exc:
+                logger.debug("DNSSEC TXT fallback failed", fqdn=fqdn, error=type(txt_exc).__name__)
 
     except Exception as e:
         logger.debug("DNSSEC check failed", fqdn=fqdn, error=str(e))
@@ -331,12 +451,35 @@ _ALGORITHM_STRENGTH: dict[str, str] = {
 }
 
 
+async def _is_zone_apex(resolver: dns.asyncresolver.Resolver, name: str) -> bool | None:
+    """
+    Return whether ``name`` owns an SOA record, i.e. is the apex of a zone.
+
+    True if it does. False only when the DNS says so: the name has no SOA
+    (NoAnswer), does not exist (NXDOMAIN), or is an alias. None when the
+    query failed in any other way (timeout, SERVFAIL), because then the
+    answer is unknown.
+
+    A CNAME at ``name`` makes the resolver follow it, so the SOA in the
+    answer can belong to the target zone. Only an SOA owned by ``name``
+    itself makes it an apex.
+    """
+    try:
+        answer = await resolver.resolve(name, "SOA")
+    except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN):
+        return False
+    except Exception:
+        return None
+    return answer.rrset is not None and answer.rrset.name == dns.name.from_text(name)
+
+
 async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:
     """
     Check DNSSEC validation and extract granular detail for trust scoring.
 
-    Extracts algorithm from DNSKEY records, checks for NSEC3, measures
-    chain depth by walking DS records up the tree, and checks the AD flag.
+    Finds the apex of the agent's own zone, then extracts the algorithm
+    from its DNSKEY records, checks it for NSEC3, measures chain depth by
+    walking DS records from it towards the root, and checks the AD flag.
 
     Returns:
         DNSSECDetail with populated fields.
@@ -344,7 +487,7 @@ async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:
     detail = DNSSECDetail()
 
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
         resolver.use_edns(edns=0, ednsflags=dns.flags.DO)
 
         # Check AD flag on SVCB (or TXT fallback)
@@ -360,48 +503,64 @@ async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:
             detail.ad_flag = ad_flag
             detail.validated = ad_flag
 
-        # Extract algorithm from DNSKEY records at the zone apex
-        # Walk from the FQDN up to find the zone with DNSKEY
+        # DNSKEY, NSEC3PARAM and DS describe the agent's own zone, so find its
+        # apex first: the closest enclosing name that owns an SOA record.
+        # Taking them from whichever ancestor answers first reports a parent
+        # zone's DNSSEC (often the TLD's) as the agent's (#306). If an SOA
+        # query fails, that name may be the apex, so stop and report nothing
+        # rather than walk on and report a parent zone.
         parts = fqdn.rstrip(".").split(".")
-        algorithm_name: str | None = None
-        for i in range(len(parts)):
-            zone = ".".join(parts[i:])
-            try:
-                dnskey_answer = await resolver.resolve(zone, "DNSKEY")
+        names = [".".join(parts[i:]) for i in range(len(parts))]
+        apex_index: int | None = None
+        for i, name in enumerate(names):
+            is_apex = await _is_zone_apex(resolver, name)
+            if is_apex is None:
+                break
+            if is_apex:
+                apex_index = i
+                break
+
+        if apex_index is not None:
+            apex = names[apex_index]
+
+            # Algorithm from the DNSKEY records at the apex (none if unsigned)
+            with contextlib.suppress(Exception):
+                dnskey_answer = await resolver.resolve(apex, "DNSKEY")
                 for rdata in dnskey_answer:
                     alg_num = rdata.algorithm
                     algorithm_name = _DNSSEC_ALGORITHM_MAP.get(alg_num, f"UNKNOWN({alg_num})")
                     detail.algorithm = algorithm_name
                     detail.algorithm_strength = _ALGORITHM_STRENGTH.get(algorithm_name, "unknown")
                     break  # Use first DNSKEY found
-                if algorithm_name:
-                    break
-            except Exception:  # nosec B112 — walking DNS tree, zone may lack DNSKEY
-                continue
 
-        # Check for NSEC3 records (query NSEC3PARAM at zone apex)
-        for i in range(len(parts)):
-            zone = ".".join(parts[i:])
-            try:
-                await resolver.resolve(zone, "NSEC3PARAM")
+            # NSEC3 in use if the apex has an NSEC3PARAM record
+            with contextlib.suppress(Exception):
+                await resolver.resolve(apex, "NSEC3PARAM")
                 detail.nsec3_present = True
-                break
-            except Exception:  # nosec B112 — walking DNS tree, zone may lack NSEC3PARAM
-                continue
 
-        # Measure chain depth by counting DS records from zone up to root
-        chain_depth = 0
-        for i in range(len(parts)):
-            zone = ".".join(parts[i:])
-            if not zone:
-                continue
-            try:
-                await resolver.resolve(zone, "DS")
+            # Chain depth: DS links from the agent's zone up towards the root.
+            # Names between zone cuts are skipped; the count stops at the first
+            # zone with no DS, since an unsigned delegation breaks the chain
+            # and a signed zone above it is not part of the agent's chain.
+            # It also stops where a zone cut cannot be confirmed (SOA query
+            # failed), so the depth counts only links that were seen.
+            chain_depth = 0
+            for i in range(apex_index, len(names)):
+                name = names[i]
+                if i > apex_index:
+                    is_apex = await _is_zone_apex(resolver, name)
+                    if is_apex is None:
+                        break
+                    if not is_apex:
+                        continue
+                try:
+                    await resolver.resolve(name, "DS")
+                except Exception:  # no DS here: the chain ends
+                    break
                 chain_depth += 1
-            except Exception:  # nosec B112 — walking DNS tree, zone may lack DS
-                continue
-        detail.chain_depth = chain_depth
-        detail.chain_complete = chain_depth > 0 and detail.ad_flag
+            detail.chain_depth = chain_depth
+
+        detail.chain_complete = detail.chain_depth > 0 and detail.ad_flag
 
     except Exception as e:
         logger.debug("DNSSEC detail check failed", fqdn=fqdn, error=str(e))
@@ -464,8 +623,11 @@ async def _check_tls(target: str, port: int) -> TLSDetail:
                             detail.cert_days_remaining = days_remaining
                             if days_remaining < 0:
                                 detail.cert_valid = False
-                        except (ValueError, TypeError):
-                            pass
+                        except (ValueError, TypeError) as exc:
+                            logger.debug(
+                                "Could not parse certificate expiry",
+                                error=type(exc).__name__,
+                            )
         finally:
             writer.close()
             with contextlib.suppress(Exception):
@@ -531,7 +693,7 @@ async def _check_dane(target: str, port: int, *, verify_cert: bool = False) -> b
     tlsa_fqdn = f"_{port}._tcp.{target}"
 
     try:
-        resolver = dns.asyncresolver.Resolver()
+        resolver = make_resolver()
         # Ask for the DNSSEC records so the AD flag on the reply is meaningful.
         resolver.use_edns(0, dns.flags.DO, 4096)
         answers = await resolver.resolve(tlsa_fqdn, "TLSA")

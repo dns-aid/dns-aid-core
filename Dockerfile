@@ -14,7 +14,7 @@
 
 # Use multi-stage build for smaller final image
 # Pin base image with digest for reproducible builds
-FROM python:3.14-slim@sha256:a7fb1e634c4a578f9e0bd6327f11a3cde11b7a9395f48e24360c0988bcc5c2bc AS builder
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS builder
 
 WORKDIR /app
 
@@ -39,8 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml uv.lock README.md ./
 COPY src/ src/
 
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir uv==0.10.4
+COPY --from=ghcr.io/astral-sh/uv:0.10.4@sha256:4cac394b6b72846f8a85a7a0e577c6d61d4e17fe2ccee65d9451a8b3c9efb4ac /uv /uvx /bin/
 
 # --locked, not --frozen: --frozen only means "use uv.lock as-is" and exits 0
 # even when the lock no longer matches pyproject.toml, which would let a stale
@@ -54,7 +53,7 @@ RUN uv export --locked --no-dev \
     && pip wheel --no-cache-dir --no-deps --wheel-dir /wheels .
 
 # Production image
-FROM python:3.14-slim@sha256:a7fb1e634c4a578f9e0bd6327f11a3cde11b7a9395f48e24360c0988bcc5c2bc AS production
+FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d AS production
 
 LABEL org.opencontainers.image.title="DNS-AID MCP Server"
 LABEL org.opencontainers.image.description="DNS-based Agent Identification and Discovery"

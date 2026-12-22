@@ -103,5 +103,5 @@ Material changes to this policy will be documented in the project's release note
 ## Contact
 
 - **GitHub Issues:** https://github.com/dns-aid/dns-aid-core/issues
-- **Email:** iracic@infoblox.com
+- **Private reports:** the repository's [Security tab](https://github.com/dns-aid/dns-aid-core/security) ("Report a vulnerability"), which reaches the current maintainers
 - **IETF Draft:** draft-mozleywilliams-dnsop-dnsaid
