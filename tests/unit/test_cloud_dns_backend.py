@@ -639,3 +639,92 @@ class TestCloudDNSBackendGetRecord:
             "type": "SVCB",
             "maxResults": "1",
         }
+
+
+class TestCloudDNSBackendKeepsForeignRecords:
+    """A write replaces only the RRs DNS-AID owns at a shared owner (issue #246)."""
+
+    @staticmethod
+    def _existing(record_type: str, values: list[str]) -> dict:
+        return {
+            "name": "_chat._agents",
+            "fqdn": "_chat._agents.example.com",
+            "type": record_type,
+            "ttl": 60,
+            "values": values,
+        }
+
+    @pytest.mark.asyncio
+    async def test_txt_write_keeps_spf_and_other_publishers_records(self):
+        backend = _backend()
+        existing = self._existing(
+            "TXT",
+            ['"v=spf1 -all"', '"txtvers=1" "proto=a2a"', '"version=0.9.0"'],
+        )
+
+        with (
+            patch.object(backend, "get_record", AsyncMock(return_value=existing)),
+            patch.object(backend, "_request", AsyncMock(return_value={})) as mock_request,
+        ):
+            await backend.create_txt_record(
+                zone="example.com",
+                name="_chat._agents",
+                values=["version=1.0.0"],
+                ttl=300,
+            )
+
+        payload = mock_request.await_args.kwargs["json"]
+        assert payload["additions"][0]["rrdatas"] == [
+            '"v=spf1 -all"',
+            '"txtvers=1" "proto=a2a"',
+            '"version=1.0.0"',
+        ]
+        assert payload["deletions"][0]["rrdatas"] == existing["values"]
+
+    @pytest.mark.asyncio
+    async def test_svcb_write_keeps_other_protocols(self):
+        backend = _backend()
+        existing = self._existing(
+            "SVCB",
+            [
+                '1 mcp.example.com. alpn="mcp" port="443"',
+                '1 a2a.example.com. alpn="a2a" port="443"',
+                '1 foreign.example.com. alpn="h2" key65420="a2a"',
+            ],
+        )
+
+        with (
+            patch.object(backend, "get_record", AsyncMock(return_value=existing)),
+            patch.object(backend, "_request", AsyncMock(return_value={})) as mock_request,
+        ):
+            await backend.create_svcb_record(
+                zone="example.com",
+                name="_chat._agents",
+                priority=1,
+                target="new.example.com",
+                params={"alpn": "mcp", "port": "8443"},
+                ttl=300,
+            )
+
+        payload = mock_request.await_args.kwargs["json"]
+        assert payload["additions"][0]["rrdatas"] == [
+            '1 a2a.example.com. alpn="a2a" port="443"',
+            '1 foreign.example.com. alpn="h2" key65420="a2a"',
+            '1 new.example.com. alpn="mcp" port="8443"',
+        ]
+
+    @pytest.mark.asyncio
+    async def test_txt_write_does_not_duplicate_an_identical_record(self):
+        backend = _backend()
+        existing = self._existing("TXT", ['"version=1.0.0"'])
+
+        with (
+            patch.object(backend, "get_record", AsyncMock(return_value=existing)),
+            patch.object(backend, "_request", AsyncMock(return_value={})) as mock_request,
+        ):
+            await backend.create_txt_record(
+                zone="example.com", name="_chat._agents", values=["version=1.0.0"]
+            )
+
+        payload = mock_request.await_args.kwargs["json"]
+        assert payload["additions"][0]["rrdatas"] == ['"version=1.0.0"']

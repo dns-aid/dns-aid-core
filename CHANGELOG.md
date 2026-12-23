@@ -111,6 +111,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Cloud DNS and Akamai Edge DNS no longer overwrite other publishers' TXT and
+  SVCB records at an agent owner.** `create_txt_record` and `create_svcb_record`
+  replaced the whole RRset, so publishing an agent removed SPF, DKIM,
+  site-verification and other publishers' TXT records, and the SVCB records of
+  other agent protocols. Both backends now read the RRset and replace only the
+  RRs DNS-AID owns, using the same `_ownership` rules as Route 53 and Cloudflare
+  (#341, part of #246).
 - **`dns-aid verify` reports DNSSEC detail for the agent's own zone, not a
   parent's.** `_check_dnssec_detail` walked up the name and took the DNSKEY
   algorithm, NSEC3PARAM and DS records from whichever ancestor answered, so an
