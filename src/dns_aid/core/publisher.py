@@ -125,7 +125,8 @@ async def publish(
         name: Agent identifier (e.g., "chat", "network-specialist")
         domain: Domain to publish under (e.g., "example.com")
         protocol: Communication protocol ("a2a", "mcp", or Protocol enum)
-        endpoint: Hostname where agent is reachable
+        endpoint: Hostname where agent is reachable. A trailing dot is
+            permitted. The value "." means the owner name, {name}.{domain}.
         port: Port number (default: 443)
         capabilities: List of agent capabilities
         version: Agent version string
@@ -220,9 +221,19 @@ async def publish(
     # check a publisher can land a record whose SAN is unrepresentable.
     name = validate_agent_name(name)
 
+    # In ServiceMode, the TargetName "." is the owner name (RFC 9460 section
+    # 2.5.2). Write the owner name in full. Thus, the endpoint URL and the
+    # signed target are the same as the values that discovery finds.
+    if endpoint == ".":
+        endpoint = f"{name}.{domain.lower().rstrip('.')}"
+
     # The backends write the endpoint into the SVCB presentation format. Thus,
     # refuse an endpoint that is not one DNS name before a request goes out.
     validate_target_name(endpoint)
+
+    # AgentRecord.svcb_target adds the trailing dot. Thus, remove the dot of an
+    # absolute name here.
+    endpoint = endpoint.removesuffix(".")
 
     # Enforce draft-02 §3.2 (Known Organization, Unknown Agent): the
     # SVCB TargetName MUST NOT contain underscores when reached over

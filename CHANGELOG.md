@@ -105,7 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **SVCB TargetName validation** — the `publish()` endpoint and
   `SvcbRecord.target` now must be one DNS name: the root `.`, or labels of 1
   to 63 letters, digits, hyphens or underscores, with an optional trailing
-  dot. Before this change, a target such as `agent.example.test key65400="x"`
+  dot. `publish()` removes the trailing dot of the endpoint, and writes the
+  endpoint `.` as the owner name `{name}.{domain}` (RFC 9460 §2.5.2). Before
+  this change, a target such as `agent.example.test key65400="x"`
   went into the SVCB presentation format and added a SvcParamKey. The Python
   `publish()` API and the CLI did not refuse it (the MCP tools did). The
   DNSimple backend also refuses such a target on a direct call. Discovery

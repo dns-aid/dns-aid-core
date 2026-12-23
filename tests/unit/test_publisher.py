@@ -303,6 +303,45 @@ class TestPublishTargetName:
             )
         assert mock_backend.get_svcb_record("example.com", "chat") is None
 
+    @pytest.mark.asyncio
+    async def test_trailing_dot_endpoint_is_published(self, mock_backend: MockBackend):
+        """An absolute name publishes the same record as the name without the dot."""
+        result = await publish(
+            name="chat",
+            domain="example.com",
+            protocol="mcp",
+            endpoint="mcp.example.com.",
+            backend=mock_backend,
+        )
+
+        assert result.success is True, result.message
+        assert result.agent.target_host == "mcp.example.com"
+        assert result.agent.endpoint_url == "https://mcp.example.com:443"
+        svcb = mock_backend.get_svcb_record("example.com", "chat")
+        assert svcb is not None
+        assert svcb["target"] == "mcp.example.com."
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("domain", ["example.com", "Example.com."])
+    async def test_root_endpoint_is_published_as_owner_name(
+        self, mock_backend: MockBackend, domain
+    ):
+        """In ServiceMode, "." is the owner name (RFC 9460 section 2.5.2)."""
+        result = await publish(
+            name="chat",
+            domain=domain,
+            protocol="mcp",
+            endpoint=".",
+            backend=mock_backend,
+        )
+
+        assert result.success is True, result.message
+        assert result.agent.target_host == result.agent.fqdn == "chat.example.com"
+        assert result.agent.endpoint_url == "https://chat.example.com:443"
+        svcb = mock_backend.get_svcb_record("example.com", "chat")
+        assert svcb is not None
+        assert svcb["target"] == "chat.example.com."
+
 
 class TestPublishTargetUnderscoreValidation:
     """Tests for the draft-02 §Known-Organization no-underscore-in-target rule."""
