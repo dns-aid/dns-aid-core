@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **DNSimple DNS backend** — new `DNSimpleBackend` for the DNSimple API v2 with
+  an API access token (`DNSIMPLE_TOKEN`). Install with `dns-aid[dnsimple]`.
+  Private-use SVCB keys (`key65400`–`key65409`) go directly into the SVCB
+  record. Each TXT value is a separate API record. The account ID is found
+  from `/v2/whoami` when `DNSIMPLE_ACCOUNT_ID` is not set. `DNSIMPLE_BASE_URL`
+  selects the sandbox. The backend uses the individual record endpoints, so a
+  replacement is not atomic. A publish replaces only the SVCB and TXT records
+  that DNS-AID owns at the name, and does not change the records of other
+  protocols and other publishers. The backend keeps equal records, updates the
+  other replaceable records in place, creates and deletes as the last steps, and tries to
+  undo its recorded changes if a request fails. This undo is best-effort: the
+  old records do not always come back, and a record that is created again
+  gets a new ID. The backend removes a trailing dot from the SVCB target (the
+  API refuses it) and refuses an SVCB param value with a double quote or a
+  backslash (the API cannot keep it). Available in the CLI
+  (`--backend dnsimple`), `dns-aid doctor` and the MCP tools.
 - **`SDKConfig.verify_freshness_seconds`** (env `DNS_AID_VERIFY_FRESHNESS_SECONDS`,
   default 0 = off). `invoke()` re-resolves an agent discovered longer ago than
   this and refuses the call (`error_type="stale_record"`) if its target, port
@@ -86,6 +102,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A crafted DNS message could make `dns.name.from_wire_parser()` burn
   excessive CPU on name decompression; every discovery lookup parses
   untrusted wire-format responses.
+- **SVCB TargetName validation** — the `publish()` endpoint and
+  `SvcbRecord.target` now must be one DNS name: the root `.`, or labels of 1
+  to 63 letters, digits, hyphens or underscores, with an optional trailing
+  dot. `publish()` removes the trailing dot of the endpoint, and writes the
+  endpoint `.` as the owner name `{name}.{domain}` (RFC 9460 §2.5.2). Before
+  this change, a target such as `agent.example.test key65400="x"`
+  went into the SVCB presentation format and added a SvcParamKey. The Python
+  `publish()` API and the CLI did not refuse it (the MCP tools did). The
+  DNSimple backend also refuses such a target on a direct call. Discovery
+  does not make this check: one unusual target does not drop the other agents
+  at the same owner. The underscore rule of draft-02 §3.2 does not change.
 - **Bumped `opentelemetry-*` floors to `>=1.45.2`** in the `otel` extra
   (CVE-2026-114603, fixed in 1.45.1; CVE-2026-126360, fixed in 1.45.2, in
   `opentelemetry-api`). `opentelemetry-sdk` and the OTLP gRPC exporter move
