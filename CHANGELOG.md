@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`fetch_descriptors=` on `discover()`, `discover_at_fqdn()` and `verify()`,
+  and `probe_endpoint=` on `verify()`** (both default True). They let a caller
+  limit a lookup to DNS. With `fetch_descriptors=False` no capability descriptor
+  is fetched: discovery records `capability_source="descriptor_not_fetched"`
+  and takes capabilities from the TXT fallback, and `verify()` reports a
+  published `cap-sha256` as `unverified`. With `probe_endpoint=False`,
+  `verify()` opens no connection to the agent's endpoint: reachability and TLS
+  detail are not checked, the new `VerifyResult.endpoint_probed` is False, and
+  the endpoint's 15 points are not awarded. `verify_dane_cert=True` needs the
+  probe and raises `ValueError` without it. JWS signature checks
+  (`verify_signatures=`), endpoint enrichment (`enrich_endpoints=`) and DANE
+  certificate matching (`verify_dane=`) keep their own switches.
 - **`SDKConfig.verify_freshness_seconds`** (env `DNS_AID_VERIFY_FRESHNESS_SECONDS`,
   default 0 = off). `invoke()` re-resolves an agent discovered longer ago than
   this and refuses the call (`error_type="stale_record"`) if its target, port

@@ -57,6 +57,8 @@ async def verify(
     *,
     verify_dane_cert: bool = False,
     nameservers: str | Sequence[str] | None = None,
+    probe_endpoint: bool = True,
+    fetch_descriptors: bool = True,
 ) -> VerifyResult:
     """
     Verify DNS-AID records for an agent.
@@ -78,10 +80,23 @@ async def verify(
                      resolver: an IP address, ``IP#port``, an ``https://``
                      DoH URL, or a list. ``dnssec_valid`` is that resolver's
                      AD bit. See :mod:`dns_aid.core.resolver`.
+        probe_endpoint: If False, no connection is made to the agent's
+                        endpoint: reachability and TLS detail are not
+                        checked, ``endpoint_probed`` is False, and the
+                        endpoint's 15 points are not awarded. Cannot be
+                        combined with ``verify_dane_cert``. Default True.
+        fetch_descriptors: If False, the descriptor is not fetched to check
+                           ``cap-sha256``: a published pin is reported as
+                           ``unverified``. Default True.
 
     Returns:
         VerifyResult with security validation results
+
+    Raises:
+        ValueError: ``verify_dane_cert=True`` with ``probe_endpoint=False``.
     """
+    if verify_dane_cert and not probe_endpoint:
+        raise ValueError("verify_dane_cert needs probe_endpoint=True (it connects to the endpoint)")
     logger.info("Verifying agent DNS records", fqdn=fqdn)
 
     result = VerifyResult(fqdn=fqdn)
@@ -140,14 +155,18 @@ async def verify(
             )
             result.dane_valid = None
 
+    result.endpoint_probed = probe_endpoint
+    if not probe_endpoint:
+        logger.debug("Endpoint probe disabled", fqdn=fqdn)
+
     # 4. Check endpoint reachability
-    if target and port:
+    if probe_endpoint and target and port:
         endpoint_result = await _check_endpoint(target, port)
         result.endpoint_reachable = endpoint_result.get("reachable", False)
         result.endpoint_latency_ms = endpoint_result.get("latency_ms")
 
     # 5. Check TLS detail
-    if target and port:
+    if probe_endpoint and target and port:
         result.tls_detail = await _check_tls(target, port)
 
     # 6. Compare cap-sha256 with the descriptor actually served. A mismatch
@@ -155,7 +174,17 @@ async def verify(
     # withholds the SVCB points in security_score and rates the record
     # Poor. No pin, or a pin that could not be checked, is reported but does
     # not change the score.
-    if svcb_data:
+    if svcb_data and not fetch_descriptors:
+        pinned = [p for p in svcb_data.get("cap_pins", []) if p.get("cap_sha256")]
+        if pinned:
+            result.cap_sha256_status = "unverified"
+            result.cap_sha256_note = (
+                "cap-sha256 published; descriptor not fetched (fetch_descriptors=False)"
+            )
+        else:
+            result.cap_sha256_status = "absent"
+            result.cap_sha256_note = "No cap-sha256 published; descriptor integrity not pinned"
+    elif svcb_data:
         result.cap_sha256_status, result.cap_sha256_note = await _check_cap_pins(
             svcb_data.get("cap_pins", [])
         )

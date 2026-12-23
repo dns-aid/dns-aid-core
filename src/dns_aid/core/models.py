@@ -48,6 +48,7 @@ CapabilitySource = Literal[
     "ard_catalog",
     "txt_fallback",
     "descriptor_unreachable",
+    "descriptor_not_fetched",
     "none",
 ]
 
@@ -1174,6 +1175,10 @@ class VerifyResult(BaseModel):
         description="Limitation note for DANE validation",
     )
     endpoint_reachable: bool = Field(default=False, description="Endpoint responds")
+    endpoint_probed: bool = Field(
+        default=True,
+        description="Whether the endpoint was contacted (False with probe_endpoint=False)",
+    )
     endpoint_latency_ms: float | None = Field(default=None, description="Endpoint response time")
     cap_sha256_status: CapSha256Status | None = Field(
         default=None,

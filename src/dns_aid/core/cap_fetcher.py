@@ -23,11 +23,18 @@ The capability document schema:
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 import httpx
 import structlog
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 logger = structlog.get_logger(__name__)
 
@@ -209,6 +216,42 @@ def _extract_capabilities_multi_format(data: dict[str, Any]) -> list[str]:
     return []
 
 
+_DESCRIPTOR_FETCH: ContextVar[bool] = ContextVar("dns_aid_descriptor_fetch", default=True)
+
+
+def descriptor_fetch_enabled() -> bool:
+    """Whether capability descriptors may be fetched in the current context."""
+    return _DESCRIPTOR_FETCH.get()
+
+
+@contextmanager
+def descriptor_fetching(enabled: bool) -> Iterator[None]:
+    """Allow or forbid descriptor fetches for lookups made inside the block.
+
+    With ``enabled=False`` every :func:`fetch_cap_document` call in the block
+    returns ``None`` without opening a connection, and discovery records
+    ``capability_source="descriptor_not_fetched"``.
+    """
+    token = _DESCRIPTOR_FETCH.set(enabled)
+    try:
+        yield
+    finally:
+        _DESCRIPTOR_FETCH.reset(token)
+
+
+def scoped_descriptor_fetching(
+    fn: Callable[_P, Awaitable[_R]],
+) -> Callable[_P, Awaitable[_R]]:
+    """Decorate an async entry point that takes a ``fetch_descriptors=`` keyword."""
+
+    @functools.wraps(fn)
+    async def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with descriptor_fetching(bool(kwargs.get("fetch_descriptors", True))):
+            return await fn(*args, **kwargs)
+
+    return wrapper
+
+
 async def fetch_cap_document(
     cap_uri: str,
     timeout: float = 10.0,
@@ -233,6 +276,10 @@ async def fetch_cap_document(
     Returns:
         CapabilityDocument if successfully fetched and parsed, None otherwise.
     """
+    if not _DESCRIPTOR_FETCH.get():
+        logger.debug("Descriptor fetching disabled; not fetched", cap_uri=cap_uri)
+        return None
+
     logger.debug("Fetching capability document", cap_uri=cap_uri)
 
     # SSRF protection: validate URL before fetching
