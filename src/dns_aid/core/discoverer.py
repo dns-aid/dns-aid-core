@@ -2198,7 +2198,7 @@ def _http_agent_to_record(
         from urllib.parse import urlparse
 
         parsed = urlparse(http_agent.endpoint)
-        target_host = parsed.netloc.split(":")[0] if parsed.netloc else domain
+        target_host = parsed.hostname or domain
         port = parsed.port or 443
     else:
         # Default to domain

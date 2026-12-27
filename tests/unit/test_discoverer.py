@@ -307,6 +307,24 @@ class TestHttpAgentToRecord:
         assert record.endpoint_override == "https://booking.example.com/mcp"
         assert record.target_host == "booking.example.com"
 
+    @pytest.mark.parametrize(
+        ("endpoint", "host", "port"),
+        [
+            ("https://[2001:db8::7]:8443/mcp", "2001:db8::7", 8443),
+            ("https://[2001:db8::7]/mcp", "2001:db8::7", 443),
+            ("https://node.example.test:8443/mcp", "node.example.test", 8443),
+        ],
+    )
+    def test_direct_endpoint_host_and_port(self, endpoint: str, host: str, port: int):
+        http_agent = HttpIndexAgent(
+            name="chat", fqdn="chat.example.test", endpoint=endpoint, protocols=["mcp"]
+        )
+        record = _http_agent_to_record(http_agent, "example.test")
+        assert record is not None
+        assert record.target_host == host
+        assert record.port == port
+        assert record.endpoint_url == endpoint
+
     def test_with_non_agents_fqdn(self):
         http_agent = HttpIndexAgent(
             name="external",

@@ -111,6 +111,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- HTTP index fallback now keeps the full IPv6 address in `target_host`
+  for bracketed endpoints with or without an explicit port (#373).
+
 - **`dns-aid verify` reports DNSSEC detail for the agent's own zone, not a
   parent's.** `_check_dnssec_detail` walked up the name and took the DNSKEY
   algorithm, NSEC3PARAM and DS records from whichever ancestor answered, so an
