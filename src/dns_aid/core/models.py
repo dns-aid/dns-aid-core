@@ -1046,8 +1046,11 @@ class AgentRecord(BaseModel):
 
     @property
     def svcb_target(self) -> str:
-        """Target for SVCB record (with trailing dot)."""
-        return f"{self.target_host}."
+        """Target for SVCB record (with trailing dot).
+
+        A target_host that is already absolute, including the root ("."), is kept as is.
+        """
+        return self.target_host if self.target_host.endswith(".") else f"{self.target_host}."
 
     def to_svcb_record(self) -> SvcbRecord:
         """Convert this agent into the shared SVCB presentation model."""
