@@ -1580,3 +1580,74 @@ class TestAkamaiBulkPathNeverConverges:
         with pytest.raises(ValueError, match="status=409"):
             await backend._request("POST", "/config-dns/v2/zones/z/recordsets", json_data={"x": 1})
         assert methods == ["POST"]  # no PUT was ever issued on the bulk path
+
+
+class TestAkamaiKeepsForeignRecords:
+    """A write replaces only the RRs DNS-AID owns at a shared owner (issue #246)."""
+
+    @staticmethod
+    def _backend() -> AkamaiEdgeDNSBackend:
+        return AkamaiEdgeDNSBackend(
+            host="h",
+            client_token="ct",
+            client_secret="cs",
+            access_token="at",
+        )
+
+    @pytest.mark.asyncio
+    async def test_txt_put_keeps_spf_and_other_publishers_records(self):
+        backend = self._backend()
+        sent: list[dict] = []
+
+        async def mock_request(method, path, **kwargs):
+            if method == "GET":
+                return {
+                    "type": "TXT",
+                    "ttl": 3600,
+                    "rdata": ['"v=spf1 -all"', '"txtvers=1" "proto=a2a"', '"version=0.9.0"'],
+                }
+            sent.append(kwargs["json_data"])
+            return {}
+
+        with patch.object(backend, "_request", side_effect=mock_request):
+            await backend.create_txt_record(
+                zone="example.com", name="_chat._agents", values=["version=1.0.0"]
+            )
+
+        assert sent[0]["rdata"] == [
+            '"v=spf1 -all"',
+            '"txtvers=1" "proto=a2a"',
+            '"version=1.0.0"',
+        ]
+
+    @pytest.mark.asyncio
+    async def test_svcb_put_keeps_other_protocols(self):
+        backend = self._backend()
+        sent: list[dict] = []
+
+        async def mock_request(method, path, **kwargs):
+            if method == "GET":
+                return {
+                    "type": "SVCB",
+                    "ttl": 3600,
+                    "rdata": [
+                        '1 mcp.example.com. alpn="mcp"',
+                        '1 a2a.example.com. alpn="a2a"',
+                    ],
+                }
+            sent.append(kwargs["json_data"])
+            return {}
+
+        with patch.object(backend, "_request", side_effect=mock_request):
+            await backend.create_svcb_record(
+                zone="example.com",
+                name="_chat._agents",
+                priority=1,
+                target="new.example.com",
+                params={"alpn": "mcp"},
+            )
+
+        assert sent[0]["rdata"] == [
+            '1 a2a.example.com. alpn="a2a"',
+            '1 new.example.com. alpn="mcp"',
+        ]

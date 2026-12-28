@@ -29,6 +29,7 @@ from urllib.parse import quote, urlencode
 import httpx
 import structlog
 
+from dns_aid.backends._ownership import svcb_text_is_replaced, txt_rr_is_replaced, txt_strings
 from dns_aid.backends.base import DNSBackend
 
 logger = structlog.get_logger(__name__)
@@ -486,6 +487,16 @@ class AkamaiEdgeDNSBackend(DNSBackend):
             # Upsert: Edge DNS uses POST for create, PUT for update
             existing = await self._request("GET", path)
             if existing is not None:
+                # PUT replaces the whole RRset, so keep the RRs this write does
+                # not own: SVCB records for other agent protocols and other
+                # publishers' records at the same owner (issue #246).
+                numeric_params = {self._to_numeric_key(k): v for k, v in params.items()}
+                kept = [
+                    v
+                    for v in (existing.get("rdata", []) if isinstance(existing, dict) else [])
+                    if v != rdata and not svcb_text_is_replaced(v, priority, numeric_params)
+                ]
+                payload["rdata"] = [*kept, rdata]
                 await self._request("PUT", path, json_data=payload)
             else:
                 await self._request("POST", path, json_data=payload)
@@ -512,11 +523,12 @@ class AkamaiEdgeDNSBackend(DNSBackend):
             ttl=ttl,
         )
 
-        payload = {
+        new_rdata = [f'"{self._escape_char_string(v)}"' for v in values]
+        payload: dict[str, Any] = {
             "name": fqdn,
             "type": "TXT",
             "ttl": ttl,
-            "rdata": [f'"{self._escape_char_string(v)}"' for v in values],
+            "rdata": new_rdata,
         }
 
         path = f"/config-dns/v2/zones/{self._seg(zone_clean)}/names/{self._seg(fqdn)}/types/TXT"
@@ -525,6 +537,14 @@ class AkamaiEdgeDNSBackend(DNSBackend):
             # Upsert: Edge DNS uses POST for create, PUT for update
             existing = await self._request("GET", path)
             if existing is not None:
+                # PUT replaces the whole RRset, so keep TXT RRs DNS-AID does not
+                # own (SPF, DKIM, other publishers' records at the owner).
+                kept = [
+                    v
+                    for v in (existing.get("rdata", []) if isinstance(existing, dict) else [])
+                    if v not in new_rdata and not txt_rr_is_replaced(txt_strings(v), values)
+                ]
+                payload["rdata"] = [*kept, *new_rdata]
                 await self._request("PUT", path, json_data=payload)
             else:
                 await self._request("POST", path, json_data=payload)
