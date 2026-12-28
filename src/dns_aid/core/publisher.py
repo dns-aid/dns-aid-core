@@ -332,9 +332,9 @@ async def publish(
         from dns_aid.core.jwks import RecordPayload, params_from_record, sign_record
 
         # Sign the record that will actually be published, NOT the arguments it
-        # was built from. The model normalises several of these fields on the
-        # way in -- connect_class is lower-cased, target_host loses a trailing
-        # dot -- so signing the raw kwargs signed one value and published
+        # was built from. Several of these fields change on the way in -- the
+        # model lower-cases connect_class, and publish() removes the trailing
+        # dot of the endpoint -- so signing the raw kwargs signed one value and published
         # another. The digests differed, payload_matches went False, and the
         # publisher's own genuine record verified as `unbound`: the status
         # documented to consumers as a lifted signature pasted onto a spoofed

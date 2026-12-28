@@ -15,7 +15,7 @@
     "dns_aid_backend": {
       "type": "string",
       "title": "DNS Backend",
-      "description": "Which DNS backend to use: route53, infoblox, cloudflare, ns1, cloud_dns, akamai-edgedns, ddns, or mock. Leave empty to auto-detect from credentials, or use 'mock' for offline testing.",
+      "description": "Which DNS backend to use: route53, infoblox, cloudflare, ns1, cloud_dns, akamai-edgedns, ddns, dnsimple, or mock. Leave empty to auto-detect from credentials, or use 'mock' for offline testing.",
       "required": false
     },
     "dns_aid_policy_mode": {
@@ -146,6 +146,19 @@
       "title": "Akamai Access Token",
       "description": "(Akamai Edge DNS only) EdgeGrid access token.",
       "required": false
+    },
+    "dnsimple_token": {
+      "type": "string",
+      "title": "DNSimple API Token",
+      "description": "(DNSimple only) API access token. Stored securely.",
+      "required": false,
+      "sensitive": true
+    },
+    "dnsimple_account_id": {
+      "type": "string",
+      "title": "DNSimple Account ID",
+      "description": "(DNSimple only) Account ID. Necessary only for a user access token.",
+      "required": false
     }
   },
   "server": {
@@ -175,7 +188,9 @@
         "AKAMAI_HOST": "${user_config.akamai_host}",
         "AKAMAI_CLIENT_TOKEN": "${user_config.akamai_client_token}",
         "AKAMAI_CLIENT_SECRET": "${user_config.akamai_client_secret}",
-        "AKAMAI_ACCESS_TOKEN": "${user_config.akamai_access_token}"
+        "AKAMAI_ACCESS_TOKEN": "${user_config.akamai_access_token}",
+        "DNSIMPLE_TOKEN": "${user_config.dnsimple_token}",
+        "DNSIMPLE_ACCOUNT_ID": "${user_config.dnsimple_account_id}"
       }
     }
   },
