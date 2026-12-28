@@ -31,6 +31,7 @@ from dns_aid.utils.validation import (
     _underscore_bypass_env_enabled,
     validate_agent_name,
     validate_no_underscore_in_target,
+    validate_target_name,
     validate_well_known_path,
 )
 
@@ -55,7 +56,8 @@ def reset_default_backend() -> None:
 def get_default_backend() -> DNSBackend:
     """Get the default DNS backend based on DNS_AID_BACKEND env var.
 
-    Supported values: route53, cloudflare, ns1, infoblox, nios, akamai-edgedns, ddns, mock
+    Supported values: route53, cloudflare, ns1, infoblox, nios, akamai-edgedns, ddns,
+    dnsimple, mock
 
     Raises:
         ValueError: If DNS_AID_BACKEND is not set (no silent fallback to mock).
@@ -123,7 +125,8 @@ async def publish(
         name: Agent identifier (e.g., "chat", "network-specialist")
         domain: Domain to publish under (e.g., "example.com")
         protocol: Communication protocol ("a2a", "mcp", or Protocol enum)
-        endpoint: Hostname where agent is reachable
+        endpoint: Hostname where agent is reachable. A trailing dot is
+            permitted. The value "." means the owner name, {name}.{domain}.
         port: Port number (default: 443)
         capabilities: List of agent capabilities
         version: Agent version string
@@ -217,6 +220,20 @@ async def publish(
     # what most CAs and DNS providers will actually accept. Without this
     # check a publisher can land a record whose SAN is unrepresentable.
     name = validate_agent_name(name)
+
+    # In ServiceMode, the TargetName "." is the owner name (RFC 9460 section
+    # 2.5.2). Write the owner name in full. Thus, the endpoint URL and the
+    # signed target are the same as the values that discovery finds.
+    if endpoint == ".":
+        endpoint = f"{name}.{domain.lower().rstrip('.')}"
+
+    # The backends write the endpoint into the SVCB presentation format. Thus,
+    # refuse an endpoint that is not one DNS name before a request goes out.
+    validate_target_name(endpoint)
+
+    # AgentRecord.svcb_target adds the trailing dot. Thus, remove the dot of an
+    # absolute name here.
+    endpoint = endpoint.removesuffix(".")
 
     # Enforce draft-02 §3.2 (Known Organization, Unknown Agent): the
     # SVCB TargetName MUST NOT contain underscores when reached over
@@ -315,9 +332,9 @@ async def publish(
         from dns_aid.core.jwks import RecordPayload, params_from_record, sign_record
 
         # Sign the record that will actually be published, NOT the arguments it
-        # was built from. The model normalises several of these fields on the
-        # way in -- connect_class is lower-cased, target_host loses a trailing
-        # dot -- so signing the raw kwargs signed one value and published
+        # was built from. Several of these fields change on the way in -- the
+        # model lower-cases connect_class, and publish() removes the trailing
+        # dot of the endpoint -- so signing the raw kwargs signed one value and published
         # another. The digests differed, payload_matches went False, and the
         # publisher's own genuine record verified as `unbound`: the status
         # documented to consumers as a lifted signature pasted onto a spoofed

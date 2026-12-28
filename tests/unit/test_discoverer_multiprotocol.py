@@ -158,6 +158,19 @@ class TestQuerySingleAgentMultiProtocol:
         assert agents[2].bap == "webmcp"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "target", ["*.example.com.", "a\\.b.example.com.", "a\\032b.example.com."]
+    )
+    async def test_unusual_target_does_not_drop_sibling_agents(self, target):
+        """One RR with a wildcard or an escaped label keeps the other agents."""
+        odd = dns.rdata.from_text("IN", "SVCB", f'1 {target} alpn="a2a"')
+        mod, resolver = _patched({"concessions.example.com": [odd, MCP]})
+        with mod as mock_mod, patch("dns_aid.core.discoverer._query_capabilities", return_value=[]):
+            mock_mod.Resolver.return_value = resolver
+            agents = await _query_owner_agents("example.com", "concessions", Protocol.MCP)
+        assert ("mcp.example.com", Protocol.MCP) in [(a.target_host, a.protocol) for a in agents]
+
+    @pytest.mark.asyncio
     async def test_alias_mode_followed_for_every_protocol(self):
         alias = dns.rdata.from_text("IN", "SVCB", "0 concessions.example.com.")
         mod, resolver = _patched({"c.example.com": [alias], "concessions.example.com": [MCP, A2A]})
