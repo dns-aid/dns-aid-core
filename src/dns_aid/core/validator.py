@@ -481,6 +481,12 @@ async def _check_dnssec_detail(fqdn: str) -> DNSSECDetail:
     from its DNSKEY records, checks it for NSEC3, measures chain depth by
     walking DS records from it towards the root, and checks the AD flag.
 
+    The detail describes the zone that holds ``fqdn`` itself. If ``fqdn`` is
+    a CNAME, its SVCB record comes from the alias target's zone, but the
+    algorithm, NSEC3 and chain depth are still those of the zone holding
+    the CNAME, not the target's. The AD flag covers the whole answer, the
+    CNAME and the target's records together.
+
     Returns:
         DNSSECDetail with populated fields.
     """

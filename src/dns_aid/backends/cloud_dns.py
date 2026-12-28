@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import structlog
 
+from dns_aid.backends._ownership import svcb_text_is_replaced, txt_rr_is_replaced, txt_strings
 from dns_aid.backends.base import DNSBackend
 from dns_aid.utils.google_auth import get_google_access_token
 
@@ -147,13 +148,22 @@ class CloudDNSBackend(DNSBackend):
         record_type: str,
         ttl: int,
         rrdatas: list[str],
+        is_replaced: Callable[[str], bool] | None = None,
     ) -> str:
         project_id = self._ensure_project_id()
         managed_zone = await self._get_managed_zone_name(zone)
         fqdn = self._record_name(name, zone)
         existing = await self.get_record(zone, name, record_type)
 
-        additions = [{"name": fqdn, "type": record_type, "ttl": ttl, "rrdatas": rrdatas}]
+        # The change deletes the whole existing RRset, so carry over the RRs this
+        # write does not own: other publishers' records at the same owner and
+        # SVCB records for other agent protocols (issue #246).
+        kept = (
+            [v for v in existing["values"] if v not in rrdatas and not is_replaced(v)]
+            if existing and is_replaced
+            else []
+        )
+        additions = [{"name": fqdn, "type": record_type, "ttl": ttl, "rrdatas": [*kept, *rrdatas]}]
         payload: dict[str, Any] = {"additions": additions}
         if existing:
             payload["deletions"] = [
@@ -182,7 +192,14 @@ class CloudDNSBackend(DNSBackend):
         ttl: int = 3600,
     ) -> str:
         value = self._format_svcb_value(priority, target, params)
-        return await self._change_record_set(zone, name, "SVCB", ttl, [value])
+        return await self._change_record_set(
+            zone,
+            name,
+            "SVCB",
+            ttl,
+            [value],
+            lambda existing: svcb_text_is_replaced(existing, priority, params),
+        )
 
     async def create_txt_record(
         self,
@@ -192,7 +209,15 @@ class CloudDNSBackend(DNSBackend):
         ttl: int = 3600,
     ) -> str:
         quoted_values = [value if value.startswith('"') else f'"{value}"' for value in values]
-        return await self._change_record_set(zone, name, "TXT", ttl, quoted_values)
+        plain_values = [value.strip('"') for value in values]
+        return await self._change_record_set(
+            zone,
+            name,
+            "TXT",
+            ttl,
+            quoted_values,
+            lambda existing: txt_rr_is_replaced(txt_strings(existing), plain_values),
+        )
 
     async def delete_record(self, zone: str, name: str, record_type: str) -> bool:
         project_id = self._ensure_project_id()
