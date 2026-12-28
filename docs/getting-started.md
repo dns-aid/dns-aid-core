@@ -1924,7 +1924,7 @@ python examples/demo_full.py
 | `NIOS_VERIFY_SSL` | nios | Verify TLS certificate (default: `false`) |
 | `DNSIMPLE_TOKEN` | dnsimple | DNSimple API access token |
 | `DNSIMPLE_ACCOUNT_ID` | dnsimple | Account ID (found from an account token if not set) |
-| `DNSIMPLE_BASE_URL` | dnsimple | API base URL (default: `https://api.dnsimple.com`) |
+| `DNSIMPLE_BASE_URL` | dnsimple | API base URL, `https://` only (default: `https://api.dnsimple.com`) |
 
 ## Experimental Models
 

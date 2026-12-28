@@ -1072,7 +1072,7 @@ backend = DNSimpleBackend(
 |----------|----------|---------|-------------|
 | `DNSIMPLE_TOKEN` | Yes | - | DNSimple API access token (account token, or user token with `DNSIMPLE_ACCOUNT_ID`) |
 | `DNSIMPLE_ACCOUNT_ID` | No | from `/v2/whoami` | Account ID. Required for a user token |
-| `DNSIMPLE_BASE_URL` | No | `https://api.dnsimple.com` | API base URL (sandbox: `https://api.sandbox.dnsimple.com`) |
+| `DNSIMPLE_BASE_URL` | No | `https://api.dnsimple.com` | API base URL, `https://` only (sandbox: `https://api.sandbox.dnsimple.com`) |
 
 **DNS-AID Compliance**: DNSimple supports ServiceMode SVCB records with full SVC parameters including private-use keys (`key65400`–`key65409`). DNSimple natively accepts private-use SVCB keys via the `supports_private_svcb_keys` property — cap_uri, policy_uri, and realm go directly into the SVCB record without TXT demotion. Each TXT value is stored as a separate API record.
 

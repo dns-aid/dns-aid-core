@@ -333,6 +333,49 @@ class TestDNSimpleBackendAccountId:
             await backend._get_account_id()
 
 
+class TestDNSimpleBackendRequestTarget:
+    """The backend sends the token only to the zone paths, and only over https."""
+
+    @pytest.mark.asyncio
+    async def test_domain_is_one_path_segment(self):
+        domain = "example.com/../../../2/zones/victim.com"
+        requests: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            data = [] if request.url.path.endswith("/records") else {"id": 1}
+            return httpx.Response(
+                200, json={"data": data, "pagination": {"current_page": 1, "total_pages": 1}}
+            )
+
+        backend = DNSimpleBackend(token="token", account_id="149004")
+        async with httpx.AsyncClient(
+            base_url=DEFAULT_BASE_URL, transport=httpx.MockTransport(handler)
+        ) as client:
+            with patch.object(backend, "_get_client", return_value=client):
+                await backend.delete_record(domain, "chat", "TXT")
+
+        zone_path = b"/v2/149004/zones/example.com%2F..%2F..%2F..%2F2%2Fzones%2Fvictim.com"
+        assert [r.url.raw_path.split(b"?")[0] for r in requests] == [
+            zone_path,
+            zone_path + b"/records",
+        ]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("base_url", ["http://api.dnsimple.com", "api.dnsimple.com"])
+    async def test_base_url_without_https_is_refused(self, base_url):
+        backend = DNSimpleBackend(token="token", base_url=base_url)
+        with pytest.raises(ValueError, match="https://"):
+            await backend._get_client()
+        assert backend._client is None
+
+    @pytest.mark.asyncio
+    async def test_base_url_scheme_is_not_case_sensitive(self):
+        backend = DNSimpleBackend(token="token", base_url="HTTPS://api.dnsimple.com")
+        assert await backend._get_client() is not None
+        await backend.close()
+
+
 class TestDNSimpleBackendZone:
     """Tests for zone resolution."""
 

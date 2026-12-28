@@ -16,6 +16,7 @@ import re
 import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -208,6 +209,9 @@ class DNSimpleBackend(DNSBackend):
                     "DNSimple API token not configured. "
                     "Set DNSIMPLE_TOKEN environment variable or pass token parameter."
                 )
+            # Each request has the bearer token. Do not send it as clear text.
+            if httpx.URL(self._base_url).scheme != "https":
+                raise ValueError("The DNSimple base URL (DNSIMPLE_BASE_URL) must use https://")
             from dns_aid import __version__
 
             self._client = httpx.AsyncClient(
@@ -333,7 +337,7 @@ class DNSimpleBackend(DNSBackend):
 
         account_id = await self._get_account_id()
 
-        response = await self._request("GET", f"/v2/{account_id}/zones/{domain}")
+        response = await self._request("GET", self._zone_path(account_id, domain))
         if response.status_code == 404:
             raise ValueError(f"No zone found for domain: {zone}")
         response.raise_for_status()
@@ -343,10 +347,20 @@ class DNSimpleBackend(DNSBackend):
         logger.debug("Found zone", domain=domain, zone_id=data.get("id"))
         return data
 
+    @staticmethod
+    def _zone_path(account_id: str, domain: str) -> str:
+        """
+        Return the API path for a zone.
+
+        The domain is percent-encoded as one path segment. Thus, a "/" in
+        the domain cannot select a different API path.
+        """
+        return f"/v2/{account_id}/zones/{quote(domain, safe='')}"
+
     async def _records_path(self, domain: str) -> str:
         """Return the API path for the records of a zone."""
         account_id = await self._get_account_id()
-        return f"/v2/{account_id}/zones/{domain}/records"
+        return f"{self._zone_path(account_id, domain)}/records"
 
     async def _get_records(self, domain: str, params: dict, missing_ok: bool = False) -> list[dict]:
         """
