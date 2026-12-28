@@ -2265,6 +2265,34 @@ class TestDNSimpleOwnership:
         assert _deletes(events) == [("DELETE", f"{RECORDS_PATH}/33")]
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("key", ["agents", "description"])
+    async def test_txt_longer_than_255_characters_is_replaced(self, key):
+        """The API returns a long value as one quoted string, not as chunks."""
+        old = f"{key}={'a' * 300}"
+        new = f"{key}={'b' * 300}"
+        events = await self._txt(
+            [
+                _record(11, rtype="TXT", content=self.FOREIGN_TXT),
+                _record(12, rtype="TXT", content=f'"{old}"'),
+            ],
+            [new],
+        )
+
+        assert [(p[1], p[2]["content"]) for p in _patches(events)] == [(f"{RECORDS_PATH}/12", new)]
+        assert _posts(events) == []
+        assert _deletes(events) == []
+
+    @pytest.mark.asyncio
+    async def test_long_txt_of_other_publisher_does_not_change(self):
+        events = await self._txt(
+            [_record(11, rtype="TXT", content=f'"other={"a" * 300}"')], ["version=2.0.0"]
+        )
+
+        assert _patches(events) == []
+        assert _deletes(events) == []
+        assert [p[2]["content"] for p in _posts(events)] == ["version=2.0.0"]
+
+    @pytest.mark.asyncio
     async def test_index_txt_is_replaced(self):
         """The write sets the ``agents`` key, thus it owns the old index value."""
         events = await self._txt(

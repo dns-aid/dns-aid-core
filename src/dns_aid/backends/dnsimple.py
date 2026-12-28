@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 import structlog
 
-from dns_aid.backends._ownership import svcb_text_is_replaced, txt_rr_is_replaced, txt_strings
+from dns_aid.backends._ownership import svcb_text_is_replaced, txt_rr_is_replaced
 from dns_aid.backends.base import DNSBackend
 from dns_aid.utils.validation import validate_target_name
 
@@ -734,7 +734,9 @@ class DNSimpleBackend(DNSBackend):
             "TXT",
             values,
             ttl,
-            is_replaced=lambda text: txt_rr_is_replaced(txt_strings(text), values),
+            # The API returns a value over 255 characters as one quoted string.
+            # dnspython refuses that string, thus txt_strings() cannot read it.
+            is_replaced=lambda text: txt_rr_is_replaced([_decode_txt_content(text)], values),
         )
         logger.info("TXT record created", fqdn=fqdn)
         return fqdn
