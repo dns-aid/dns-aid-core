@@ -120,6 +120,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- HTTP index fallback now keeps the full IPv6 address in `target_host`
+  for bracketed endpoints with or without an explicit port (#373).
 - **Cloud DNS and Akamai Edge DNS no longer overwrite other publishers' TXT and
   SVCB records at an agent owner.** `create_txt_record` and `create_svcb_record`
   replaced the whole RRset, so publishing an agent removed SPF, DKIM,
