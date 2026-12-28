@@ -111,8 +111,11 @@ async def name(api):
     await api.remove_all(n)
 
 
-async def test_rejected_svcb_replacement_keeps_existing_record(backend, api, name):
+async def test_rejected_svcb_replacement_keeps_existing_record(backend, api, name, monkeypatch):
     """A rejected SVCB replacement must not remove the existing SVCB record."""
+    # The backend also refuses this target, before it sends a request. Turn off
+    # that check, because this test needs a refusal from the API.
+    monkeypatch.setattr("dns_aid.backends.dnsimple.validate_target_name", lambda target: target)
     old = await api.create(name, "SVCB", f'1 old.{ZONE} alpn="mcp" port="443"')
 
     with pytest.raises(httpx.HTTPStatusError) as exc_info:
