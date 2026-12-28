@@ -127,6 +127,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other agent protocols. Both backends now read the RRset and replace only the
   RRs DNS-AID owns, using the same `_ownership` rules as Route 53 and Cloudflare
   (#341, part of #246).
+- **`AgentRecord.svcb_target` no longer adds a second dot to an absolute name.**
+  `target_host="node.example.test."` gave `node.example.test..` and the root `.`
+  gave `..`, which reached backends when a record was built directly instead of
+  through `publish()`. Both are now kept as they are. (#374)
 - **`dns-aid verify` reports DNSSEC detail for the agent's own zone, not a
   parent's.** `_check_dnssec_detail` walked up the name and took the DNSKEY
   algorithm, NSEC3PARAM and DS records from whichever ancestor answered, so an

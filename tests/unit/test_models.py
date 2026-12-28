@@ -113,6 +113,26 @@ class TestAgentRecord:
 
         assert agent.svcb_target == "chat.example.com."
 
+    @pytest.mark.parametrize(
+        ("target_host", "expected"),
+        [
+            ("chat.example.com", "chat.example.com."),
+            ("chat.example.com.", "chat.example.com."),
+            (".", "."),
+        ],
+    )
+    def test_svcb_target_keeps_absolute_name(self, target_host, expected):
+        """An absolute name or the root does not get a second trailing dot."""
+        agent = AgentRecord(
+            name="chat",
+            domain="example.com",
+            protocol=Protocol.A2A,
+            target_host=target_host,
+        )
+
+        assert agent.svcb_target == expected
+        assert agent.to_svcb_record().target == expected
+
     def test_svcb_params(self):
         """Test SVCB parameters generation."""
         agent = AgentRecord(
